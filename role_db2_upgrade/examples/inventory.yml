@@ -1,0 +1,61 @@
+---
+# Beispiel-Inventory mit allen Variablen der Rolle an einem Ort.
+# Kopieren (z. B. nach ./inventory.yml), alle Zeilen mit ANPASSEN prüfen, dann:
+#   ./db2_upgrade.sh -i inventory.yml -l cmtest01 -p precheck
+#
+# Gruppen-Variablen (vars von db2_servers) gelten für alle Hosts,
+# Host-Variablen überschreiben sie. Nicht gesetzte Variablen kommen aus defaults/main.yml.
+all:
+  children:
+    db2_servers:                                # Gruppenname fest, siehe db2_upgrade.yml
+      vars:
+        # --- Verbindung ----------------------------------------------------
+        ansible_user: ansible                   # ANPASSEN: SSH-User mit sudo-Recht
+        ansible_become: true
+
+        # --- Update (Patch) auf dem gemounteten Dateisystem --------------
+        db2_media_mount: /mnt/db2media          # ANPASSEN: Mountpoint, muss vor dem Lauf gemountet sein
+        db2_media_archive: /mnt/db2media/v12.1.x_linuxx64_server_dec.tar.gz   # ANPASSEN: exakter Archivname
+        db2_new_path: /opt/ibm/db2/V12.1        # Ziel der 12.1-Installation (lokal, nicht auf dem Mount)
+        db2_old_path: /opt/ibm/db2/V11.5        # alte Kopie, nur für den optionalen Schritt 06_cleanup
+        db2_prereqcheck: false                  # true oder Wrapper -p: db2prereqcheck vor db2_install
+
+        # --- Lizenz (Pflicht) -----------------------------------------------
+        db2_license_file: /mnt/db2media/license/db2std_vpc.lic   # ANPASSEN: 12.1-Lizenzdatei (.lic)
+
+        # --- Arbeitsverzeichnis: Konfig-Sicherung, Logs, Entpacken, Offline-Backups ---
+        db2_work_dir: /db2backup/upgrade_12_1   # ANPASSEN: lokales FS, Platz für Backups aller DBs + ca. 6 GB
+        db2_backup_opts: compress
+
+        # --- Instanz -------------------------------------------------------
+        db2_instance: db2inst1                  # ANPASSEN, falls abweichend (db2ilist)
+        db2_fenced_user: db2fenc1               # ANPASSEN, falls abweichend
+
+        # --- Db2 Text Search (01_precheck meldet, wenn genutzt) -------------
+        db2_iupgrade_extra_args: ""             # ggf. '-j "TEXT_SEARCH"'
+
+        # --- Nacharbeiten ---------------------------------------------------
+        db2_post_reorgchk: false                # true = reorgchk update statistics (bei großen DBs lang)
+
+      hosts:
+        cmtest01:                               # ANPASSEN: Testsystem – hier zuerst laufen lassen
+          ansible_host: cmtest01.example.local
+          db2_databases: [ICMNLSDB, RMDB]       # ANPASSEN: alle lokalen DBs (db2 list db directory)
+          db2_app_stop_cmds:                    # ANPASSEN: als root, vor dem Backup
+            - systemctl stop icmrm
+            - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/stopServer.sh server1'
+          db2_app_start_cmds:                   # ANPASSEN: als root, umgekehrte Reihenfolge
+            - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/startServer.sh server1'
+            - systemctl start icmrm
+          db2_snapshot_cmd: ""                  # optional: Storage-/VM-Snapshot als Rollback-Punkt
+
+        cmprod01:                               # ANPASSEN: Produktion
+          ansible_host: cmprod01.example.local
+          db2_databases: [ICMNLSDB, RMDB]
+          db2_app_stop_cmds:
+            - systemctl stop icmrm
+            - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/stopServer.sh server1'
+          db2_app_start_cmds:
+            - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/startServer.sh server1'
+            - systemctl start icmrm
+          db2_snapshot_cmd: ""                  # z. B. ssh admin@storage01 volume snapshot create ...

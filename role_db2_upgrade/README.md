@@ -35,18 +35,20 @@ das ist nötig, weil `db2ckupgrade` aus 12.1 kommt.
 
 ```bash
 # 1. Trockenlauf: nur Precheck, keine Downtime
-ansible-playbook -i inventory db2_upgrade.yml -l db2prod01 -e '{"db2_upgrade_steps": []}'
+ansible-playbook -i inventory.yml db2_upgrade.yml -l db2prod01 -e '{"db2_upgrade_steps": []}'
 
 # 2. Upgrade
-ansible-playbook -i inventory db2_upgrade.yml -l db2prod01
+ansible-playbook -i inventory.yml db2_upgrade.yml -l db2prod01
 ```
 
 ## Vor der Migration konfigurieren
 
 Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `# ANPASSEN`):
 
-- [`examples/inventory.ini`](examples/inventory.ini) – Host in der Gruppe `db2_servers`
-- [`examples/host_vars/cmhost01.yml`](examples/host_vars/cmhost01.yml) – nach `<inventory>/host_vars/<hostname>.yml` kopieren
+- [`examples/inventory.yml`](examples/inventory.yml) – Inventory mit allen Variablen an einem Ort:
+  gemeinsame Werte (Update-Dateisystem, Archiv, Lizenz, Arbeitsverzeichnis) als Gruppen-Variablen von `db2_servers`,
+  hostspezifische Werte (DBs, Stop/Start der Applikationen, Snapshot) je Host (Test `cmtest01`, Produktion `cmprod01`).
+  Wer lieber `group_vars/`/`host_vars/` nutzt, verschiebt die Blöcke 1:1 dorthin.
 
 ### Platzhalter, die gesetzt werden müssen
 
@@ -68,7 +70,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 1. Update-Dateisystem auf dem Host mounten: `mountpoint <db2_media_mount>` muss „is a mountpoint“ melden.
 2. Archiv als root lesbar: `sudo test -r <db2_media_archive> && echo ok` (bei NFS `root_squash` beachten).
 3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
-4. Inventory + host_vars aus `examples/` anlegen, alle `ANPASSEN`-Zeilen prüfen.
+4. `examples/inventory.yml` kopieren, alle `ANPASSEN`-Zeilen prüfen.
 5. Lizenzdatei für 12.1 bereitlegen und `db2_license_file` setzen.
 6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
 7. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
