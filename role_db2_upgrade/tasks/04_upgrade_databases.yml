@@ -1,0 +1,36 @@
+---
+- name: Instanz starten
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2start"
+  become: true
+  become_user: "{{ db2_instance }}"
+  register: _db2_start
+  changed_when: "'SQL1026N' not in _db2_start.stdout"
+  failed_when: _db2_start.rc != 0 and 'SQL1026N' not in _db2_start.stdout
+
+# SQL5035N = "Database must be upgraded" -> nur diese DBs upgraden (idempotent bei Rerun).
+- name: Prüfen, welche DBs noch ein Upgrade brauchen
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 connect to {{ item }}; rc=$?; db2 terminate >/dev/null; exit $rc"
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ db2_databases }}"
+  register: _db2_conn
+  changed_when: false
+  failed_when: _db2_conn.rc not in [0, 2] and 'SQL5035N' not in _db2_conn.stdout
+
+- name: UPGRADE DATABASE ... REBINDALL
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 upgrade database {{ item.item }} rebindall"
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ _db2_conn.results | selectattr('stdout', 'search', 'SQL5035N') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: _db2_upgdb
+  changed_when: true
+  failed_when: _db2_upgdb.rc not in [0, 2]   # 2 = Warnung (z. B. SQL1499W), wird unten angezeigt
+
+- name: Warnungen aus UPGRADE DATABASE
+  ansible.builtin.debug:
+    msg: "{{ item.item.item }}: {{ item.stdout }}"
+  loop: "{{ _db2_upgdb.results | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 2) | list }}"
+  loop_control:
+    label: "{{ item.item.item }}"

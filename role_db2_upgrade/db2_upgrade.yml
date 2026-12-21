@@ -1,0 +1,10 @@
+---
+# Beispiel-Playbook. Rolle liegt unter roles/role_db2_upgrade.
+- name: Db2 11.5 -> 12.1 Upgrade
+  hosts: db2_servers
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role_db2_upgrade

@@ -1,0 +1,20 @@
+---
+- name: Instanz-Upgrade (nur wenn noch nicht erfolgt)
+  when: not db2_instance_upgraded
+  block:
+    - name: Instanz stoppen
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
+      become: true
+      become_user: "{{ db2_instance }}"
+      changed_when: true
+
+    - name: Snapshot-Hook (Rollback-Punkt)
+      ansible.builtin.shell: "{{ db2_snapshot_cmd }}"
+      when: db2_snapshot_cmd | length > 0
+      changed_when: true
+
+    - name: db2iupgrade
+      ansible.builtin.shell: >
+        {{ db2_new_path }}/instance/db2iupgrade {{ db2_iupgrade_extra_args }}
+        -u {{ db2_fenced_user }} {{ db2_instance }}
+      changed_when: true

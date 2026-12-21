@@ -1,0 +1,9 @@
+---
+- name: Precheck
+  ansible.builtin.include_tasks: 01_precheck.yml
+
+- name: Upgrade-Schritte
+  ansible.builtin.include_tasks: "{{ step }}.yml"
+  loop: "{{ db2_upgrade_steps }}"
+  loop_control:
+    loop_var: step

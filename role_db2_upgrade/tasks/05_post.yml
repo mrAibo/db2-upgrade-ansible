@@ -1,0 +1,41 @@
+---
+- name: Lizenz neu einspielen
+  ansible.builtin.command: "{{ db2_new_path }}/adm/db2licm -a {{ db2_license_file }}"
+  when: db2_license_file | length > 0
+  changed_when: true
+
+- name: Version prüfen
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2level"
+  become: true
+  become_user: "{{ db2_instance }}"
+  register: _db2level_post
+  changed_when: false
+  failed_when: ("DB2 v" ~ db2_target_version) not in _db2level_post.stdout
+
+- name: Verbindungstest je DB
+  ansible.builtin.shell: >
+    . ~{{ db2_instance }}/sqllib/db2profile &&
+    db2 connect to {{ item }} && db2 "values current server" && db2 terminate
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ db2_databases }}"
+  changed_when: false
+
+- name: Statistiken aktualisieren (reorgchk)
+  ansible.builtin.shell: >
+    . ~{{ db2_instance }}/sqllib/db2profile &&
+    db2 connect to {{ item }} &&
+    db2 reorgchk update statistics on table all > {{ db2_work_dir }}/reorgchk_{{ item }}.txt;
+    rc=$?; db2 terminate >/dev/null; exit $rc
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ db2_databases }}"
+  when: db2_post_reorgchk | bool
+  register: _db2_reorgchk
+  changed_when: true
+  failed_when: _db2_reorgchk.rc not in [0, 2]
+
+- name: Applikationen starten
+  ansible.builtin.shell: "{{ item }}"
+  loop: "{{ db2_app_start_cmds }}"
+  changed_when: true

@@ -1,0 +1,50 @@
+---
+- name: Vorbereitung (nur wenn Instanz noch nicht upgegradet)
+  when: not db2_instance_upgraded
+  block:
+    - name: Konfiguration und DDL sichern
+      ansible.builtin.shell: |
+        set -e
+        . ~{{ db2_instance }}/sqllib/db2profile
+        d={{ db2_work_dir }}/config
+        mkdir -p "$d"
+        db2level        > "$d/db2level.txt"
+        db2set -all     > "$d/db2set.txt"
+        db2 get dbm cfg > "$d/dbm_cfg.txt"
+        {% for db in db2_databases %}
+        db2 get db cfg for {{ db }} > "$d/db_cfg_{{ db }}.txt"
+        db2look -d {{ db }} -e -l -x -o "$d/ddl_{{ db }}.sql"
+        {% endfor %}
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: "{{ db2_instance }}"
+      changed_when: true
+
+    - name: Applikationen stoppen
+      ansible.builtin.shell: "{{ item }}"
+      loop: "{{ db2_app_stop_cmds }}"
+      changed_when: true
+
+    - name: Instanz neu starten (alle Verbindungen trennen)
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force && db2start"
+      become: true
+      become_user: "{{ db2_instance }}"
+      changed_when: true
+
+    - name: Offline-Backup
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        db2 backup db {{ item }} to {{ db2_work_dir }} {{ db2_backup_opts }}
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      register: _db2_backup
+      changed_when: true
+
+    - name: Backup-Timestamps (für ein eventuelles RESTORE notieren!)
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: {{ item.stdout | regex_search('timestamp for this backup image is : (\\d+)', '\\1') | first }}"
+      loop: "{{ _db2_backup.results }}"
+      loop_control:
+        label: "{{ item.item }}"

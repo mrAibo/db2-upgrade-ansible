@@ -1,0 +1,67 @@
+---
+- name: Pflichtvariablen prüfen
+  ansible.builtin.assert:
+    that:
+      - db2_databases | length > 0
+    fail_msg: "db2_databases muss gesetzt sein (lokale DBs der Instanz {{ db2_instance }})."
+
+- name: Prüfen, ob die Zielversion installiert ist
+  ansible.builtin.stat:
+    path: "{{ db2_new_path }}/instance/db2iupgrade"
+  register: _db2_iupgrade_bin
+
+- name: Zielversion muss installiert sein
+  ansible.builtin.assert:
+    that: _db2_iupgrade_bin.stat.exists
+    fail_msg: "{{ db2_new_path }}/instance/db2iupgrade fehlt – Db2 {{ db2_target_version }} zuerst installieren."
+
+- name: Arbeitsverzeichnis anlegen
+  ansible.builtin.file:
+    path: "{{ db2_work_dir }}"
+    state: directory
+    owner: "{{ db2_instance }}"
+    mode: "0750"
+
+- name: Aktuelle Instanz-Version lesen
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2level"
+  become: true
+  become_user: "{{ db2_instance }}"
+  register: _db2level
+  changed_when: false
+
+- name: Upgrade-Status der Instanz bestimmen
+  ansible.builtin.set_fact:
+    db2_instance_upgraded: "{{ (_db2level.stdout | regex_search('DB2 v(\\d+\\.\\d+)', '\\1') | first) == db2_target_version }}"
+
+- name: Status
+  ansible.builtin.debug:
+    msg: "Instanz {{ db2_instance }} ist {{ 'bereits auf' if db2_instance_upgraded else 'noch nicht auf' }} {{ db2_target_version }}"
+
+- name: Checks vor dem Instanz-Upgrade
+  when: not db2_instance_upgraded
+  block:
+    - name: DB-Konfiguration lesen
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 get db cfg for {{ item }}"
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      register: _db2_dbcfg
+      changed_when: false
+
+    - name: Keine HADR-Datenbanken
+      ansible.builtin.assert:
+        that: item.stdout is search('HADR database role\s+=\s+STANDARD')
+        fail_msg: "{{ item.item }} ist in HADR – die Rolle deckt HADR nicht ab (eigene Prozedur nötig)."
+      loop: "{{ _db2_dbcfg.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # Läuft bei laufenden Apps nur mit Shared-Checks; db2iupgrade prüft später exklusiv.
+    - name: db2ckupgrade mit den neuen Binaries
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        {{ db2_new_path }}/bin/db2ckupgrade {{ item }} -l {{ db2_work_dir }}/db2ckupgrade_{{ item }}.log
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      changed_when: false
