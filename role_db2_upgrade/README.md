@@ -35,20 +35,21 @@ das ist nötig, weil `db2ckupgrade` aus 12.1 kommt.
 
 ```bash
 # 1. Trockenlauf: nur Precheck, keine Downtime
-ansible-playbook -i inventory.yml db2_upgrade.yml -l db2prod01 -e '{"db2_upgrade_steps": []}'
+# aus role_db2_upgrade/: ansible.cfg setzt inventory/hosts.ini als Standard-Inventory
+ansible-playbook db2_upgrade.yml -l cmtest01 -e '{"db2_upgrade_steps": []}'
 
 # 2. Upgrade
-ansible-playbook -i inventory.yml db2_upgrade.yml -l db2prod01
+ansible-playbook db2_upgrade.yml -l cmtest01
 ```
 
 ## Vor der Migration konfigurieren
 
 Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `# ANPASSEN`):
 
-- [`examples/inventory.yml`](examples/inventory.yml) – Inventory mit allen Variablen an einem Ort:
-  gemeinsame Werte (Update-Dateisystem, Archiv, Lizenz, Arbeitsverzeichnis) als Gruppen-Variablen von `db2_servers`,
-  hostspezifische Werte (DBs, Stop/Start der Applikationen, Snapshot) je Host (Test `cmtest01`, Produktion `cmprod01`).
-  Wer lieber `group_vars/`/`host_vars/` nutzt, verschiebt die Blöcke 1:1 dorthin.
+- [`inventory/hosts.ini`](inventory/hosts.ini) – das Standard-Inventory der Rolle (Wrapper und `ansible.cfg` nutzen es ohne `-i`):
+  gemeinsame Werte (Update-Dateisystem, Archiv, Lizenz, Arbeitsverzeichnis, Instanz) in `[db2_servers:vars]`,
+  hostspezifische Werte (DBs, Stop/Start der Applikationen) in der Host-Zeile (Test `cmtest01`, Produktion `cmprod01`).
+  Listen müssen in der Host-Zeile stehen: in `[…:vars]` liest INI jeden Wert als String.
 
 ### Platzhalter, die gesetzt werden müssen
 
@@ -70,7 +71,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 1. Update-Dateisystem auf dem Host mounten: `mountpoint <db2_media_mount>` muss „is a mountpoint“ melden.
 2. Archiv als root lesbar: `sudo test -r <db2_media_archive> && echo ok` (bei NFS `root_squash` beachten).
 3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
-4. `examples/inventory.yml` kopieren, alle `ANPASSEN`-Zeilen prüfen.
+4. In `inventory/hosts.ini` alle `ANPASSEN`-Zeilen prüfen.
 5. Lizenzdatei für 12.1 bereitlegen und `db2_license_file` setzen.
 6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
 7. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
@@ -91,7 +92,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 ```
 
 - `-l` ist Pflicht und muss ein einzelner Host sein (kein `,` `:` `*` `!` `&`).
-- `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory`.
+- `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory/hosts.ini` neben dem Skript.
 - `-p` setzt `db2_prereqcheck: true`; `cleanup` ist nur über `cleanup` oder `steps 06_cleanup` erreichbar, nie über `upgrade`/`resume`.
 - Vor `upgrade`/`resume`/`steps`/`cleanup` muss der Hostname eingetippt werden; `-y` überspringt das.
 - Logs: `${DB2_UPGRADE_LOG_DIR:-<Skriptverzeichnis>/logs}/db2_upgrade_<host>_<befehl>_<Zeitstempel>.log`.
