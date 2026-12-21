@@ -38,24 +38,35 @@ ansible-playbook -i inventory db2_upgrade.yml -l db2prod01 -e '{"db2_upgrade_ste
 ansible-playbook -i inventory db2_upgrade.yml -l db2prod01
 ```
 
-## host_vars-Beispiel
+## Vor der Migration konfigurieren
 
-```yaml
-db2_instance: db2inst1
-db2_fenced_user: db2fenc1
-db2_databases: [ICMNLSDB, RMDB]
-db2_work_dir: /db2backup/upgrade_12_1
-db2_media_mount: /mnt/db2media
-db2_media_archive: /mnt/db2media/v12.1.x_linuxx64_server_dec.tar.gz
-db2_license_file: /software/DB2/12.1/db2std_vpc.lic
-db2_app_stop_cmds:
-  - systemctl stop icmrm
-  - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/stopServer.sh server1'
-db2_app_start_cmds:
-  - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/startServer.sh server1'
-  - systemctl start icmrm
-db2_snapshot_cmd: "ssh admin@netapp01 volume snapshot create -vserver svm_db2 -volume db2data -snapshot pre_db2_121"
-```
+Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `# ANPASSEN`):
+
+- [`examples/inventory.ini`](examples/inventory.ini) – Host in der Gruppe `db2_servers`
+- [`examples/host_vars/cmhost01.yml`](examples/host_vars/cmhost01.yml) – nach `<inventory>/host_vars/<hostname>.yml` kopieren
+
+### Platzhalter, die gesetzt werden müssen
+
+| Variable | Platzhalter in `defaults/main.yml` | Was eintragen |
+|---|---|---|
+| `db2_media_mount` | `/mnt/db2media` | Mountpoint des Dateisystems mit dem Update |
+| `db2_media_archive` | `<mount>/v12.1_linuxx64_server_dec.tar.gz` | **Exakter** Pfad und Dateiname des 12.1-Archivs (Patch) |
+| `db2_databases` | `[]` | Alle lokalen DBs der Instanz, z. B. `[ICMNLSDB, RMDB]` (`db2 list db directory`) |
+| `db2_work_dir` | `/db2backup/upgrade_12_1` | Lokales FS mit Platz für alle Offline-Backups + ca. 6 GB zum Entpacken |
+| `db2_license_file` | `""` | Pfad zur 12.1-Lizenzdatei (leer = `db2licm -a` entfällt) |
+| `db2_app_stop_cmds` / `db2_app_start_cmds` | `[]` | Stop/Start von CM Library Server, Resource Manager, WebSphere |
+| `db2_instance` / `db2_fenced_user` | `db2inst1` / `db2fenc1` | Nur ändern, wenn abweichend |
+| `db2_iupgrade_extra_args` | `""` | `-j "TEXT_SEARCH"`, falls Db2 Text Search genutzt wird (01 meldet es) |
+| `db2_snapshot_cmd` | `""` | Optional: Storage-Snapshot als Rollback-Punkt |
+
+### Checkliste
+
+1. Update-Dateisystem auf dem Host mounten: `mountpoint <db2_media_mount>` muss „is a mountpoint“ melden.
+2. Archiv als root lesbar: `sudo test -r <db2_media_archive> && echo ok` (bei NFS `root_squash` beachten).
+3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
+4. Inventory + host_vars aus `examples/` anlegen, alle `ANPASSEN`-Zeilen prüfen.
+5. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
+6. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
 
 ## Wrapper
 

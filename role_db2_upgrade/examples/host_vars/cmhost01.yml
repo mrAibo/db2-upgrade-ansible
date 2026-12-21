@@ -1,0 +1,33 @@
+---
+# Kopieren nach <inventory-verzeichnis>/host_vars/<hostname>.yml und alle Zeilen mit ANPASSEN prüfen.
+# Nicht gesetzte Variablen kommen aus defaults/main.yml.
+
+# --- Instanz und Datenbanken ---------------------------------------------
+db2_instance: db2inst1                     # ANPASSEN: Instanz-Owner (db2ilist)
+db2_fenced_user: db2fenc1                  # ANPASSEN: Fenced User (ls -l ~db2inst1/sqllib/adm/.fenced)
+db2_databases: [ICMNLSDB, RMDB]            # ANPASSEN: alle lokalen DBs der Instanz (db2 list db directory)
+
+# --- Update (Patch) auf dem gemounteten Dateisystem ----------------------
+db2_media_mount: /mnt/db2media             # ANPASSEN: Mountpoint des Update-Dateisystems (muss vor dem Lauf gemountet sein)
+db2_media_archive: /mnt/db2media/v12.1.x_linuxx64_server_dec.tar.gz   # ANPASSEN: exakter Pfad + Dateiname des Archivs
+db2_new_path: /opt/ibm/db2/V12.1           # Zielverzeichnis der 12.1-Installation (lokal, nicht auf dem Mount)
+
+# --- Arbeitsverzeichnis (Konfig-Sicherung, Logs, Offline-Backups, Entpacken) ---
+db2_work_dir: /db2backup/upgrade_12_1      # ANPASSEN: lokales FS mit Platz für Backups aller DBs + ca. 6 GB
+
+# --- Lizenz ----------------------------------------------------------------
+db2_license_file: /mnt/db2media/db2std_vpc.lic   # ANPASSEN: 12.1-Lizenzdatei, "" = db2licm wird übersprungen
+
+# --- Db2 Text Search (01_precheck bricht ab, wenn genutzt und hier leer) ----
+db2_iupgrade_extra_args: ""                # ggf. '-j "TEXT_SEARCH"'
+
+# --- Applikationen (als root; Stop vor dem Backup, Start ganz am Ende) -----
+db2_app_stop_cmds:                         # ANPASSEN: CM/RM/WebSphere so stoppen, wie es bei euch üblich ist
+  - systemctl stop icmrm
+  - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/stopServer.sh server1'
+db2_app_start_cmds:                        # ANPASSEN: umgekehrte Reihenfolge
+  - su - wasadmin -c '/opt/IBM/WebSphere/AppServer/profiles/AppSrv01/bin/startServer.sh server1'
+  - systemctl start icmrm
+
+# --- Rollback-Punkt (optional, als root bei gestoppter Instanz) ------------
+db2_snapshot_cmd: ""                       # ANPASSEN oder leer lassen, z. B. NetApp-Snapshot per ssh
