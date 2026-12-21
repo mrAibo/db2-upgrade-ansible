@@ -68,8 +68,10 @@
       changed_when: true
       failed_when: _db2_stop.rc != 0 and 'SQL1032N' not in _db2_stop.stdout
 
-    - name: Instanz starten
-      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2start"
+    # Nur SYSADM/SYSCTRL/SYSMAINT dürfen verbinden, sonst kann ein Reconnect das Offline-Backup verhindern (SQL1035N).
+    # 03 stoppt die Instanz wieder, 04 startet sie normal.
+    - name: Instanz im Wartungsmodus starten
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2start admin mode restricted access"
       become: true
       become_user: "{{ db2_instance }}"
       register: _db2_start
@@ -88,7 +90,7 @@
 
     - name: Backup-Timestamps (für ein eventuelles RESTORE notieren!)
       ansible.builtin.debug:
-        msg: "{{ item.item }}: {{ item.stdout | regex_search('timestamp for this backup image is : (\\d+)', '\\1') | first }}"
+        msg: "{{ item.item }}: {{ item.stdout | regex_search('\\d{14}') | default(item.stdout, true) }}"
       loop: "{{ _db2_backup.results }}"
       loop_control:
         label: "{{ item.item }}"

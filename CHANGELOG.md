@@ -1,0 +1,25 @@
+# Changelog
+
+## 2026-12-22
+
+### Behoben
+- Precheck führt jetzt auch die Instanz-Checks von 12.1 aus (`db2ckupgrade -instOnly`); bisher wären sie erst in der Downtime aufgefallen.
+- Wiederanlauf nach fehlgeschlagenem `db2iupgrade`: der Precheck scheiterte an der gestoppten Instanz (SQL1032N).
+- Wrapper: `-l db2_servers` oder `-l all` lief gegen alle Hosts.
+- `ansible-playbook` ohne Wrapper fand die Rolle nicht (`roles_path` fehlte).
+- Abgebrochene Db2-Installation galt beim nächsten Lauf als installiert.
+- Auswertung von Db2-Meldungen hing von der Sprache der Instanz ab.
+- Fehler bei der Text-Search-Erkennung galten als "nicht gefunden".
+- `06_cleanup`: Meldung SQL0100W konnte als Explain-Schema gelesen werden.
+- README: Rollback über Backup beschrieb `db2 drop database` und `db2idrop` nicht.
+- Beispiel-Inventory: WebSphere wieder über `su - wasadmin` (Login-Umgebung).
+
+### Geändert
+- Lizenz wird im Precheck eingespielt und geprüft, nicht mehr nach dem Upgrade.
+- Precheck bricht ab, wenn eine lokale DB in `db2_databases` fehlt.
+- Offline-Backup läuft im Admin-Modus der Instanz.
+- `03_upgrade_instance` verlangt ein Backup je DB oder `db2_snapshot_cmd`.
+- SSH-Keepalive im Inventory.
+
+### Neu
+- `tests/e2e_docker.sh`: ganze Rolle gegen eine Db2-Attrappe.

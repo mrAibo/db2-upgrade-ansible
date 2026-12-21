@@ -7,18 +7,21 @@ In-Place-Upgrade einer Db2-Instanz von 11.5 auf 12.1 (Single-Partition, ohne HAD
 | Datei | Was passiert | Downtime |
 |---|---|---|
 | `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, optional `db2prereqcheck -i` (`db2_prereqcheck: true` bzw. Wrapper `-p`), `db2_install`, aufräumen | nein |
-| `01_precheck` (immer) | Variablen, Lizenzdatei (Pflicht), 12.1-Binaries vorhanden, Version via `db2level`, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade` je DB | nein |
-| `02_prepare` | `db2look`/cfg/`db2set`/`db2licm -l`/Node- und DCS-Directory/Crontab sichern, Apps stoppen, noch verbundene Applikationen anzeigen (`applications_before_stop.txt`), DBs deaktivieren, `db2stop force` (SQL1032N toleriert), `db2start`, Offline-Backup je DB | **ja, ab hier** |
-| `03_upgrade_instance` | `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
+| `01_precheck` (immer) | Variablen, 12.1-Binaries vorhanden, Version via `db2level`; solange die Instanz noch auf 11.5 ist: Lizenz in die neue Kopie einspielen und prüfen (bricht ab bei nur Trial/Community/Developer), Instanz starten falls gestoppt, alle lokalen DBs in `db2_databases`, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade -instOnly` und je DB | nein |
+| `02_prepare` | `db2look`/cfg/`db2set`/`db2licm -l`/Node- und DCS-Directory/Crontab sichern, Apps stoppen, noch verbundene Applikationen anzeigen (`applications_before_stop.txt`), DBs deaktivieren, `db2stop force` (SQL1032N toleriert), `db2start admin mode restricted access` (keine App-Reconnects), Offline-Backup je DB | **ja, ab hier** |
+| `03_upgrade_instance` | Backup je DB oder Snapshot-Hook vorhanden, `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
 | `04_upgrade_databases` | `db2start`, `UPGRADE DATABASE … REBINDALL` nur für DBs mit SQL5035N | ja |
-| `05_post` | `db2licm -a`, `db2licm -l` (bricht ab bei nur Trial/Community/Developer), Version + Connect prüfen, optional `reorgchk`, Apps starten | endet |
+| `05_post` | Version + Connect prüfen, optional `reorgchk`, Apps starten | endet |
 | `06_cleanup` (optional) | Nur explizit, nach Stabilisierung: Explain-Tabellen migrieren (`db2exmig`), alte Kopie `db2_old_path` entfernen (`db2_deinstall -a`), wenn `db2ilist` dort keine Instanz mehr zeigt | nein |
 
 `db2prereqcheck` läuft nur, wenn 00 wirklich installiert (nur dann wird das Image entpackt).
 
 Idempotent: Sind die 12.1-Binaries schon installiert, macht 00 nichts. Ist die Instanz schon auf 12.1, werden 02/03 übersprungen;
 04 upgradet nur DBs, die noch SQL5035N liefern.
-Bricht der Lauf nach `db2iupgrade` ab, einfach erneut starten.
+Bricht der Lauf ab: Ursache beheben und `upgrade` erneut starten (01 startet eine gestoppte Instanz selbst).
+
+Schlägt `db2iupgrade` erst nach seinem internen `db2ckupgrade` fehl, können DBs im Zustand *upgrade pending* sein und
+keine Verbindungen annehmen. Dann als Instanz-Owner `<db2_new_path>/bin/db2ckupgrade` mit `-resetUpgradePending` ausführen.
 
 ## Voraussetzungen
 
@@ -26,6 +29,8 @@ Bricht der Lauf nach `db2iupgrade` ab, einfach erneut starten.
 - `db2_media_archive` (`.tar.gz`, entpackt nach `server_dec/`) ist für root lesbar – Achtung bei NFS mit `root_squash`.
   Entfällt, wenn Db2 12.1 schon unter `db2_new_path` installiert ist.
 - Genug Platz in `db2_work_dir` für Entpacken und Offline-Backups sowie für `db2_new_path` (wird in 00/01 geprüft).
+- SSH-User ohne root: Paket `acl` auf dem Host (Ansible wechselt per `become` zum Instanz-Owner).
+- Lange Läufe (Backup, `UPGRADE DATABASE`) auf dem Control Node in `tmux`/`screen` starten.
 - Freigabe von IBM, dass Content Manager 8.7 Db2 12.1 unterstützt.
 
 ## Aufruf
@@ -73,7 +78,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
 4. In `inventory/hosts.ini` alle `ANPASSEN`-Zeilen prüfen.
 5. Lizenzdatei für 12.1 bereitlegen und `db2_license_file` setzen.
-6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
+6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, spielt die Lizenz in die neue Kopie ein, prüft Platz, HADR, Text Search, `db2ckupgrade`.
 7. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
 
 ## Wrapper
@@ -91,13 +96,19 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 ./db2_upgrade.sh -l db2prod01 cleanup                       # 06_cleanup, erst nach Stabilisierung
 ```
 
-- `-l` ist Pflicht und muss ein einzelner Host sein (kein `,` `:` `*` `!` `&`).
+- `-l` ist Pflicht und muss genau ein Host sein; Muster, Gruppennamen und `all` werden abgelehnt (per `--list-hosts` geprüft).
 - `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory/hosts.ini` neben dem Skript.
 - `-p` setzt `db2_prereqcheck: true`; `cleanup` ist nur über `cleanup` oder `steps 06_cleanup` erreichbar, nie über `upgrade`/`resume`.
 - Vor `upgrade`/`resume`/`steps`/`cleanup` muss der Hostname eingetippt werden; `-y` überspringt das.
 - Logs: `${DB2_UPGRADE_LOG_DIR:-<Skriptverzeichnis>/logs}/db2_upgrade_<host>_<befehl>_<Zeitstempel>.log`.
 - Exit-Code = Exit-Code von `ansible-playbook`; ungültige Aufrufe enden mit 2.
-- Test: `bash role_db2_upgrade/tests/test_db2_upgrade_sh.sh` (Stub statt Ansible).
+
+## Tests
+
+- `bash role_db2_upgrade/tests/test_db2_upgrade_sh.sh` – Wrapper (Stub statt Ansible).
+- `tests/e2e_docker.sh` – ganze Rolle gegen eine Db2-Attrappe, inkl. Fehler und Wiederanlauf. Aus dem Repo-Verzeichnis:
+  `docker run --rm --tmpfs /mnt/db2media -v "$PWD":/src:ro python:3.12-slim bash /src/role_db2_upgrade/tests/e2e_docker.sh`
+  Prüft den Ablauf, nicht echtes Db2 – ein Lauf auf einem Testsystem bleibt nötig.
 
 ## Rollback (manuell, bewusst nicht automatisiert)
 
@@ -105,10 +116,14 @@ Ein Downgrade von 12.1 auf 11.5 gibt es nicht.
 
 1. **Snapshot** (schnell): Instanz stoppen, NetApp-Snapshot von Daten- und Log-Volumes zurückspielen,
    Instanz mit den 11.5-Binaries neu anlegen bzw. `sqllib` aus dem Snapshot nutzen.
-2. **Backup**: 11.5-Instanz neu anlegen (`db2icrt` aus 11.5), `db2 restore db <DB> from <db2_work_dir> taken at <Timestamp>`.
-   Die Timestamps gibt `02_prepare` aus.
+2. **Backup** ([IBM: Reversing Db2 server upgrade](https://www.ibm.com/docs/en/db2/12.1.x?topic=servers-reversing-db2-server-upgrade)):
+   - Backup-Images in `db2_work_dir` prüfen (`db2ckbkp <image>`), **bevor** etwas gelöscht wird.
+   - Unter 12.1: `db2 drop database <DB>` je DB, dann als root `<db2_new_path>/instance/db2idrop <inst>`.
+   - Instanz mit `db2icrt` aus 11.5 neu anlegen, dbm cfg und `db2set` aus `db2_work_dir/config` wiederherstellen.
+   - `db2 restore db <DB> from <db2_work_dir> taken at <Timestamp>`; die Timestamps gibt `02_prepare` aus.
 
 ## Nicht abgedeckt
 
 HADR, pureScale, DPF/mehrere Partitionen, Mounten des Update-Dateisystems.
 Db2 Text Search wird erkannt; dann muss `db2_iupgrade_extra_args: '-j "TEXT_SEARCH"'` gesetzt werden (sonst bricht 01 ab).
+Globale Registry-Variablen (`db2set -g`) übernimmt `db2iupgrade` nicht; vorherige Werte stehen in `db2_work_dir/config/db2set.txt`.

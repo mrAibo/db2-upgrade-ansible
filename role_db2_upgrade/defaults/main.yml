@@ -6,7 +6,7 @@ db2_upgrade_steps:
   - 02_prepare             # Konfig sichern, Apps stoppen, Offline-Backup
   - 03_upgrade_instance    # db2stop, Snapshot-Hook, db2iupgrade
   - 04_upgrade_databases   # db2start, UPGRADE DATABASE ... REBINDALL
-  - 05_post                # Lizenz, Verifikation, optional reorgchk, Apps starten
+  - 05_post                # Verifikation, optional reorgchk, Apps starten
 
 db2_instance: db2inst1
 db2_fenced_user: db2fenc1

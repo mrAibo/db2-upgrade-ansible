@@ -5,21 +5,6 @@
       - db2_databases | length > 0
     fail_msg: "db2_databases muss gesetzt sein (lokale DBs der Instanz {{ db2_instance }})."
 
-- name: Lizenzdatei muss gesetzt sein
-  ansible.builtin.assert:
-    that: db2_license_file | length > 0
-    fail_msg: "Lizenz ist Pflicht – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial; db2_license_file setzen."
-
-- name: Lizenzdatei prüfen
-  ansible.builtin.stat:
-    path: "{{ db2_license_file }}"
-  register: _db2_license_stat
-
-- name: Lizenzdatei muss vorhanden sein
-  ansible.builtin.assert:
-    that: _db2_license_stat.stat.exists
-    fail_msg: "Lizenzdatei {{ db2_license_file }} fehlt (db2_license_file prüfen)."
-
 # Sicherheitsnetz – 00_install hat die Binaries normalerweise schon installiert.
 - name: Prüfen, ob die Zielversion installiert ist
   ansible.builtin.stat:
@@ -65,6 +50,59 @@
 - name: Checks vor dem Instanz-Upgrade
   when: not db2_instance_upgraded
   block:
+    # Lizenz gehört zur neuen Kopie, nicht zur Instanz: vor der Downtime einspielen, damit eine falsche Datei hier auffällt.
+    - name: Lizenzdatei muss gesetzt sein
+      ansible.builtin.assert:
+        that: db2_license_file | length > 0
+        fail_msg: "Lizenz ist Pflicht – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial; db2_license_file setzen."
+
+    - name: Lizenz in die neue Kopie einspielen
+      ansible.builtin.command: "{{ db2_new_path }}/adm/db2licm -a {{ db2_license_file }}"
+      changed_when: true
+
+    - name: Lizenzen auflisten
+      ansible.builtin.command: "{{ db2_new_path }}/adm/db2licm -l"
+      register: _db2licm
+      changed_when: false
+
+    - name: Gültige Lizenz muss aktiv sein
+      vars:
+        _db2_lic_types: "{{ _db2licm.stdout | regex_findall('License type:\\s+\"([^\"]+)\"') }}"
+      ansible.builtin.assert:
+        that: _db2_lic_types | difference(['Trial', 'Community', 'Developer', 'License not registered']) | length > 0
+        success_msg: "Lizenztypen: {{ _db2_lic_types | join(', ') }}"
+        fail_msg: "Lizenz aus {{ db2_license_file }} ist nicht wirksam – db2licm -l zeigt nur: {{ _db2_lic_types | join(', ') }}"
+
+    # Nach abgebrochenem Lauf kann die Instanz stehen; alle folgenden Checks brauchen sie. SQL1026N = läuft bereits.
+    - name: Instanz starten, falls gestoppt
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2start"
+      become: true
+      become_user: "{{ db2_instance }}"
+      register: _db2_start
+      changed_when: "'SQL1026N' not in _db2_start.stdout"
+      failed_when: _db2_start.rc != 0 and 'SQL1026N' not in _db2_start.stdout
+
+    # db2iupgrade betrifft ALLE lokalen DBs der Instanz – eine vergessene DB hätte kein Backup und kein Upgrade.
+    - name: Lokale DBs suchen, die in db2_databases fehlen
+      ansible.builtin.shell: |
+        set -o pipefail
+        . ~{{ db2_instance }}/sqllib/db2profile
+        db2 list db directory | awk -v l=" {{ db2_databases | join(' ') | upper }} " '
+          /Database alias/ {a=$NF}
+          /Database name/  {n=$NF}
+          /Directory entry type/ && $NF=="Indirect" && !index(l," " a " ") && !index(l," " n " ") {print a}'
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: "{{ db2_instance }}"
+      register: _db2_unlisted
+      changed_when: false
+
+    - name: Alle lokalen DBs müssen in db2_databases stehen
+      ansible.builtin.assert:
+        that: _db2_unlisted.stdout | trim | length == 0
+        fail_msg: "Lokale DBs fehlen in db2_databases: {{ _db2_unlisted.stdout_lines | join(', ') }}"
+
     - name: DB-Konfiguration lesen
       ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 get db cfg for {{ item }}"
       become: true
@@ -92,7 +130,7 @@
       loop: "{{ db2_databases }}"
       register: _db2_ts
       changed_when: false
-      failed_when: false
+      failed_when: _db2_ts.rc != 0 and 'SQL0204N' not in _db2_ts.stdout
 
     - name: Text Search je DB
       ansible.builtin.debug:
@@ -140,6 +178,15 @@
       loop: "{{ _db2_pending.results }}"
       loop_control:
         label: "{{ item.item }}"
+
+    # Mit DB-Name prüft db2ckupgrade nur die DB; Instanz-Checks (TLS, AUTHENTICATION, Registry) nur mit -instOnly.
+    - name: db2ckupgrade für die Instanz
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        {{ db2_new_path }}/bin/db2ckupgrade -instOnly -l {{ db2_work_dir }}/db2ckupgrade_instance.log
+      become: true
+      become_user: "{{ db2_instance }}"
+      changed_when: false
 
     # Läuft bei laufenden Apps nur mit Shared-Checks; db2iupgrade prüft später exklusiv.
     - name: db2ckupgrade mit den neuen Binaries

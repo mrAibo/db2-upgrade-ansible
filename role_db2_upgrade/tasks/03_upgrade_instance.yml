@@ -2,6 +2,22 @@
 - name: Instanz-Upgrade (nur wenn noch nicht erfolgt)
   when: not db2_instance_upgraded
   block:
+    # Kein Weg zurück ohne Backup, z. B. bei "resume 03_upgrade_instance" ohne vorheriges 02_prepare.
+    - name: Backup-Images suchen
+      ansible.builtin.find:
+        paths: "{{ db2_work_dir }}"
+        patterns: "{{ item | upper }}.*.001"
+      loop: "{{ db2_databases }}"
+      register: _db2_images
+
+    - name: Rollback-Punkt muss vorhanden sein
+      ansible.builtin.assert:
+        that: item.matched > 0 or db2_snapshot_cmd | length > 0
+        fail_msg: "Kein Backup von {{ item.item }} in {{ db2_work_dir }} und kein db2_snapshot_cmd – zuerst 02_prepare ausführen."
+      loop: "{{ _db2_images.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
     - name: Instanz stoppen
       ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
       become: true

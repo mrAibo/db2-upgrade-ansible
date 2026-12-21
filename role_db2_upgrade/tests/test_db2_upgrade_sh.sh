@@ -9,6 +9,12 @@ trap 'rm -rf "$TMP"' EXIT
 
 cat > "$TMP/stub" <<'EOF'
 #!/usr/bin/env bash
+if [[ " $* " == *" --list-hosts "* ]]; then
+  while [[ $1 != -l ]]; do shift; done
+  printf '\nplaybook: x\n\n  play #1 (db2_servers): x\tTAGS: []\n    hosts (n):\n'
+  if [[ $2 == db2_servers ]]; then printf '      h1\n      h2\n'; else printf '      %s\n' "$2"; fi
+  exit 0
+fi
 { printf '%s\n' "$@"; echo "LOG=$ANSIBLE_LOG_PATH"; echo "ROLES=$ANSIBLE_ROLES_PATH"; } > "$STUB_OUT"
 exit "${STUB_RC:-0}"
 EOF
@@ -38,6 +44,9 @@ check "ohne -l -> Fehler, Stub nicht gerufen" eval '[[ $rc -ne 0 ]] && ! called'
 
 run "" -l "h1,h2" precheck
 check "Host mit Komma -> Fehler" eval '[[ $rc -ne 0 ]] && ! called'
+
+run "" -l db2_servers -y upgrade
+check "Gruppenname als -l -> rc 2" eval '[[ $rc -eq 2 ]] && ! called'
 
 run "" -l db2prod01 -y steps 02_prepare 99_foo
 check "unbekannter Schritt -> rc 2" eval '[[ $rc -eq 2 ]] && ! called'

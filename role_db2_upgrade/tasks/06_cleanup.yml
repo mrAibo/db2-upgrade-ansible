@@ -25,7 +25,7 @@
 - name: Explain-Tabellen sammeln
   ansible.builtin.set_fact:
     _db2_explain: "{{ _db2_explain | default([]) + [item.item] | product(item.stdout_lines | map('trim') | select | list) | list }}"
-  loop: "{{ _db2_explain_schemas.results }}"
+  loop: "{{ _db2_explain_schemas.results | selectattr('rc', 'equalto', 0) | list }}"
   loop_control:
     label: "{{ item.item }}"
 

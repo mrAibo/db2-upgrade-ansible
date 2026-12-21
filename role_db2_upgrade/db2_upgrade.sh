@@ -78,6 +78,15 @@ playbook="${ANSIBLE_PLAYBOOK:-ansible-playbook}"
 command -v "$playbook" >/dev/null 2>&1 || die "ansible-playbook nicht gefunden ($playbook)"
 [[ -e "$inventory" ]] || die "Inventory '$inventory' nicht gefunden"
 
+# Elternverzeichnis der Rolle, damit role_db2_upgrade ohne Installation gefunden wird.
+export ANSIBLE_ROLES_PATH="$(dirname "$SCRIPT_DIR")${ANSIBLE_ROLES_PATH:+:$ANSIBLE_ROLES_PATH}"
+
+# Auch ein Gruppenname (z. B. db2_servers) oder "all" passt auf -l – Ansible selbst auflösen lassen.
+matched="$("$playbook" -i "$inventory" "$SCRIPT_DIR/db2_upgrade.yml" -l "$host" "$@" --list-hosts)" ||
+  die "Host '$host' konnte im Inventory '$inventory' nicht aufgelöst werden"
+matched="$(sed '1,/hosts (/d' <<<"$matched" | xargs)"
+[[ "$matched" == "$host" ]] || die "-l muss genau ein Host der Gruppe db2_servers sein; '$host' ergibt: ${matched:-keinen Host}" 2
+
 # JSON-Liste der Schritte, z. B. ["04_upgrade_databases","05_post"]
 json=""
 for s in "${steps[@]+"${steps[@]}"}"; do json+="${json:+,}\"$s\""; done
@@ -94,8 +103,6 @@ fi
 log_dir="${DB2_UPGRADE_LOG_DIR:-$SCRIPT_DIR/logs}"
 mkdir -p "$log_dir"
 export ANSIBLE_LOG_PATH="$log_dir/db2_upgrade_${host}_${cmd}_$(date +%Y%m%d_%H%M%S).log"
-# Elternverzeichnis der Rolle, damit role_db2_upgrade ohne Installation gefunden wird.
-export ANSIBLE_ROLES_PATH="$(dirname "$SCRIPT_DIR")${ANSIBLE_ROLES_PATH:+:$ANSIBLE_ROLES_PATH}"
 
 echo "Log: $ANSIBLE_LOG_PATH"
 rc=0

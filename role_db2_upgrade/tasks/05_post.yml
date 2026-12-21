@@ -1,21 +1,4 @@
 ---
-- name: Lizenz neu einspielen
-  ansible.builtin.command: "{{ db2_new_path }}/adm/db2licm -a {{ db2_license_file }}"
-  changed_when: true
-
-- name: Lizenzen auflisten
-  ansible.builtin.command: "{{ db2_new_path }}/adm/db2licm -l"
-  register: _db2licm
-  changed_when: false
-
-- name: Lizenztypen extrahieren
-  ansible.builtin.set_fact:
-    _db2_lic_types: "{{ _db2licm.stdout | regex_findall('License type:\\s+\"([^\"]+)\"') }}"
-
-- name: Gefundene Lizenztypen
-  ansible.builtin.debug:
-    msg: "Lizenztypen: {{ _db2_lic_types | join(', ') }}"
-
 - name: Version prüfen
   ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2level"
   become: true
@@ -51,9 +34,3 @@
   ansible.builtin.shell: "{{ item }}"
   loop: "{{ db2_app_start_cmds }}"
   changed_when: true
-
-# Erst nach dem App-Start prüfen, damit CM bei einem Lizenzproblem nicht unten bleibt.
-- name: Gültige 12.1-Lizenz muss aktiv sein
-  ansible.builtin.assert:
-    that: _db2_lic_types | difference(['Trial', 'Community', 'Developer', 'License not registered']) | length > 0
-    fail_msg: "Lizenz aus {{ db2_license_file }} ist nicht wirksam – db2licm -l zeigt nur: {{ _db2_lic_types | join(', ') }}. DB ist upgegradet, Apps laufen – Lizenz mit db2licm -a nachziehen."

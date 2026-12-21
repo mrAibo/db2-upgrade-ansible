@@ -4,6 +4,20 @@
     path: "{{ db2_new_path }}/instance/db2iupgrade"
   register: _db2_new_installed
 
+# Das Entpackverzeichnis wird erst nach erfolgreicher Installation gelöscht.
+- name: Rest eines abgebrochenen Laufs suchen
+  ansible.builtin.stat:
+    path: "{{ db2_media_extract_dir }}"
+  register: _db2_extract_left
+
+- name: Installation darf nicht unvollständig sein
+  ansible.builtin.assert:
+    that: not (_db2_new_installed.stat.exists and _db2_extract_left.stat.exists)
+    fail_msg: >-
+      Vorherige Installation vermutlich abgebrochen: {{ db2_new_path }} und {{ db2_media_extract_dir }} existieren beide.
+      {{ db2_work_dir }}/db2_install.log prüfen. Fehlerhaft: beide Verzeichnisse entfernen und neu starten.
+      In Ordnung: nur {{ db2_media_extract_dir }} entfernen.
+
 - name: Installation überspringen
   ansible.builtin.debug:
     msg: "Db2 {{ db2_target_version }} bereits unter {{ db2_new_path }} installiert – Installation übersprungen"
@@ -85,7 +99,6 @@
         src: "{{ db2_media_archive }}"
         dest: "{{ db2_media_extract_dir }}"
         remote_src: true
-        creates: "{{ db2_media_extract_dir }}/server_dec/db2_install"
 
     # Nur im Image-Verzeichnis lauffähig; -i = Voraussetzungen (ohne pureScale) für die neueste Version im Image.
     - name: db2prereqcheck (optional)
