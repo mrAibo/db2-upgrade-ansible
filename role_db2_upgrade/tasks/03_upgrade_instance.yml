@@ -6,7 +6,9 @@
       ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
       become: true
       become_user: "{{ db2_instance }}"
+      register: _db2_stop
       changed_when: true
+      failed_when: _db2_stop.rc != 0 and 'SQL1032N' not in _db2_stop.stdout
 
     - name: Snapshot-Hook (Rollback-Punkt)
       ansible.builtin.shell: "{{ db2_snapshot_cmd }}"
@@ -15,6 +17,9 @@
 
     - name: db2iupgrade
       ansible.builtin.shell: >
+        set -o pipefail;
         {{ db2_new_path }}/instance/db2iupgrade {{ db2_iupgrade_extra_args }}
-        -u {{ db2_fenced_user }} {{ db2_instance }}
+        -u {{ db2_fenced_user }} {{ db2_instance }} 2>&1 | tee {{ db2_work_dir }}/db2iupgrade.out
+      args:
+        executable: /bin/bash
       changed_when: true

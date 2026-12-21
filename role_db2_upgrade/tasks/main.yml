@@ -1,4 +1,7 @@
 ---
+- name: Db2 12.1 installieren (falls nötig)
+  ansible.builtin.include_tasks: 00_install.yml
+
 - name: Precheck
   ansible.builtin.include_tasks: 01_precheck.yml
 

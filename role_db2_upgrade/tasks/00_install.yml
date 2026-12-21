@@ -1,0 +1,107 @@
+---
+- name: Prüfen, ob Db2 12.1 schon installiert ist
+  ansible.builtin.stat:
+    path: "{{ db2_new_path }}/instance/db2iupgrade"
+  register: _db2_new_installed
+
+- name: Installation überspringen
+  ansible.builtin.debug:
+    msg: "Db2 {{ db2_target_version }} bereits unter {{ db2_new_path }} installiert – Installation übersprungen"
+  when: _db2_new_installed.stat.exists
+
+- name: Db2 12.1 aus dem Archiv installieren (keine Downtime)
+  when: not _db2_new_installed.stat.exists
+  block:
+    # Die Rolle mountet nichts – das Update-Dateisystem muss bereits eingehängt sein.
+    - name: Mount des Update-Dateisystems prüfen
+      ansible.builtin.command: "mountpoint -q {{ db2_media_mount }}"
+      register: _db2_media_mounted
+      changed_when: false
+      failed_when: false
+
+    - name: Update-Dateisystem muss gemountet sein
+      ansible.builtin.assert:
+        that: _db2_media_mounted.rc == 0
+        fail_msg: "{{ db2_media_mount }} ist nicht gemountet – Update-Dateisystem zuerst einhängen."
+
+    - name: Archiv prüfen
+      ansible.builtin.stat:
+        path: "{{ db2_media_archive }}"
+      register: _db2_media_stat
+
+    - name: Archiv muss vorhanden und lesbar sein
+      ansible.builtin.assert:
+        that:
+          - _db2_media_stat.stat.exists
+          - _db2_media_stat.stat.isreg
+          - _db2_media_stat.stat.readable
+        fail_msg: >-
+          {{ db2_media_archive }}
+          {{ 'fehlt oder ist keine Datei (db2_media_archive prüfen)' if not (_db2_media_stat.stat.isreg | default(false))
+             else 'ist für root nicht lesbar – bei NFS vermutlich root_squash (Export prüfen oder Archiv lokal kopieren)' }}.
+
+    - name: Arbeitsverzeichnis anlegen
+      ansible.builtin.file:
+        path: "{{ db2_work_dir }}"
+        state: directory
+        owner: "{{ db2_instance }}"
+        mode: "0750"
+
+    - name: Freien Platz für das Entpacken lesen
+      ansible.builtin.shell: "df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+      register: _db2_free_extract
+      changed_when: false
+
+    # db2_new_path existiert vor der Installation meist noch nicht -> nächstes vorhandenes Elternverzeichnis.
+    - name: Freien Platz für die Installation lesen
+      ansible.builtin.shell: >
+        p={{ db2_new_path }}; while [ ! -d "$p" ]; do p=$(dirname "$p"); done;
+        df -Pm "$p" | awk 'NR==2{print $4}'
+      register: _db2_free_install
+      changed_when: false
+
+    - name: Genug Platz für Entpacken und Installation
+      ansible.builtin.assert:
+        that:
+          - _db2_free_extract.stdout | int >= db2_min_free_mb_extract | int
+          - _db2_free_install.stdout | int >= db2_min_free_mb_install | int
+        fail_msg: >-
+          Zu wenig Platz: {{ db2_work_dir }} hat {{ _db2_free_extract.stdout }} MB frei (nötig {{ db2_min_free_mb_extract }} MB),
+          Ziel von {{ db2_new_path }} hat {{ _db2_free_install.stdout }} MB frei (nötig {{ db2_min_free_mb_install }} MB).
+
+    - name: Entpackverzeichnis anlegen
+      ansible.builtin.file:
+        path: "{{ db2_media_extract_dir }}"
+        state: directory
+        owner: root
+        mode: "0755"
+
+    - name: Archiv entpacken
+      ansible.builtin.unarchive:
+        src: "{{ db2_media_archive }}"
+        dest: "{{ db2_media_extract_dir }}"
+        remote_src: true
+        creates: "{{ db2_media_extract_dir }}/server_dec/db2_install"
+
+    # db2_install ist in 12.1 deprecated, aber unterstützt; bei Entfernung durch IBM auf "db2setup -r" umstellen.
+    # -y = Lizenzbedingungen akzeptiert (mit dem Kauf durch den Kunden).
+    - name: db2_install
+      ansible.builtin.command: >
+        {{ db2_media_extract_dir }}/server_dec/db2_install -b {{ db2_new_path }}
+        -p SERVER -f NOTSAMP -y -n -l {{ db2_work_dir }}/db2_install.log
+      changed_when: true
+
+    - name: Installation prüfen
+      ansible.builtin.stat:
+        path: "{{ db2_new_path }}/instance/db2iupgrade"
+      register: _db2_new_installed_post
+
+    - name: db2iupgrade muss jetzt vorhanden sein
+      ansible.builtin.assert:
+        that: _db2_new_installed_post.stat.exists
+        fail_msg: "{{ db2_new_path }}/instance/db2iupgrade fehlt nach db2_install – Log {{ db2_work_dir }}/db2_install.log prüfen."
+
+    - name: Entpackverzeichnis entfernen
+      ansible.builtin.file:
+        path: "{{ db2_media_extract_dir }}"
+        state: absent

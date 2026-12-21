@@ -26,11 +26,22 @@
       loop: "{{ db2_app_stop_cmds }}"
       changed_when: true
 
-    - name: Instanz neu starten (alle Verbindungen trennen)
-      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force && db2start"
+    # SQL1032N = Instanz läuft schon nicht (z. B. Rerun nach abgebrochenem db2iupgrade).
+    - name: Instanz stoppen (alle Verbindungen trennen)
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
       become: true
       become_user: "{{ db2_instance }}"
+      register: _db2_stop
       changed_when: true
+      failed_when: _db2_stop.rc != 0 and 'SQL1032N' not in _db2_stop.stdout
+
+    - name: Instanz starten
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2start"
+      become: true
+      become_user: "{{ db2_instance }}"
+      register: _db2_start
+      changed_when: "'SQL1026N' not in _db2_start.stdout"
+      failed_when: _db2_start.rc != 0 and 'SQL1026N' not in _db2_start.stdout
 
     - name: Offline-Backup
       ansible.builtin.shell: >

@@ -5,6 +5,19 @@
       - db2_databases | length > 0
     fail_msg: "db2_databases muss gesetzt sein (lokale DBs der Instanz {{ db2_instance }})."
 
+- name: Lizenzdatei prüfen
+  ansible.builtin.stat:
+    path: "{{ db2_license_file }}"
+  register: _db2_license_stat
+  when: db2_license_file | length > 0
+
+- name: Lizenzdatei muss vorhanden sein
+  ansible.builtin.assert:
+    that: _db2_license_stat.stat.exists
+    fail_msg: "Lizenzdatei {{ db2_license_file }} fehlt (db2_license_file prüfen)."
+  when: db2_license_file | length > 0
+
+# Sicherheitsnetz – 00_install hat die Binaries normalerweise schon installiert.
 - name: Prüfen, ob die Zielversion installiert ist
   ansible.builtin.stat:
     path: "{{ db2_new_path }}/instance/db2iupgrade"
@@ -29,9 +42,18 @@
   register: _db2level
   changed_when: false
 
+- name: Instanz-Version aus db2level extrahieren
+  ansible.builtin.set_fact:
+    _db2_cur_ver: "{{ _db2level.stdout | regex_search('DB2 v(\\d+\\.\\d+)', '\\1') | default([''], true) | first }}"
+
+- name: db2level-Ausgabe muss erkannt werden
+  ansible.builtin.assert:
+    that: _db2_cur_ver | length > 0
+    fail_msg: "db2level-Ausgabe nicht erkannt: {{ _db2level.stdout }}"
+
 - name: Upgrade-Status der Instanz bestimmen
   ansible.builtin.set_fact:
-    db2_instance_upgraded: "{{ (_db2level.stdout | regex_search('DB2 v(\\d+\\.\\d+)', '\\1') | first) == db2_target_version }}"
+    db2_instance_upgraded: "{{ _db2_cur_ver == db2_target_version }}"
 
 - name: Status
   ansible.builtin.debug:
@@ -56,6 +78,35 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # Tabelle fehlt (SQL0204N, rc != 0) = Text Search nie eingerichtet.
+    - name: Db2 Text Search erkennen
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        db2 connect to {{ item }} >/dev/null &&
+        db2 -x "select count(*) from sysibmts.tsindexes"; rc=$?; db2 terminate >/dev/null; exit $rc
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      register: _db2_ts
+      changed_when: false
+      failed_when: false
+
+    - name: Text Search je DB
+      ansible.builtin.debug:
+        msg: "{{ item.item }}: Text Search {{ 'gefunden' if (item.rc == 0 and item.stdout | trim | int > 0) else 'nicht gefunden' }}"
+      loop: "{{ _db2_ts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Text Search braucht -j "TEXT_SEARCH" bei db2iupgrade
+      vars:
+        _db2_ts_dbs: "{{ _db2_ts.results | selectattr('rc', 'equalto', 0) | selectattr('stdout', 'search', '[1-9]') | map(attribute='item') | list }}"
+      ansible.builtin.assert:
+        that: _db2_ts_dbs | length == 0 or 'TEXT_SEARCH' in db2_iupgrade_extra_args
+        fail_msg: >-
+          {{ _db2_ts_dbs | join(', ') }} nutzen Db2 Text Search –
+          db2_iupgrade_extra_args: '-j "TEXT_SEARCH"' setzen (ggf. mit Service-Name/Port).
+
     # Läuft bei laufenden Apps nur mit Shared-Checks; db2iupgrade prüft später exklusiv.
     - name: db2ckupgrade mit den neuen Binaries
       ansible.builtin.shell: >
@@ -65,3 +116,33 @@
       become_user: "{{ db2_instance }}"
       loop: "{{ db2_databases }}"
       changed_when: false
+
+    # Konservativ: belegte Tablespace-Seiten, Backup-Komprimierung wird ignoriert.
+    - name: Platz für die Offline-Backups prüfen
+      when: "'02_prepare' in db2_upgrade_steps"
+      block:
+        - name: Belegte Größe je DB lesen (MB)
+          ansible.builtin.shell: >
+            . ~{{ db2_instance }}/sqllib/db2profile &&
+            db2 connect to {{ item }} >/dev/null &&
+            db2 -x "select coalesce(sum(tbsp_used_pages * tbsp_page_size), 0) / 1048576 from table(mon_get_tablespace('', -2))";
+            rc=$?; db2 terminate >/dev/null; exit $rc
+          become: true
+          become_user: "{{ db2_instance }}"
+          loop: "{{ db2_databases }}"
+          register: _db2_dbsize
+          changed_when: false
+
+        - name: Freien Platz in db2_work_dir lesen
+          ansible.builtin.shell: "df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+          register: _db2_free_backup
+          changed_when: false
+
+        - name: Genug Platz für die Offline-Backups
+          vars:
+            _db2_backup_need: "{{ _db2_dbsize.results | map(attribute='stdout') | map('trim') | map('int') | sum }}"
+          ansible.builtin.assert:
+            that: _db2_free_backup.stdout | int > _db2_backup_need | int
+            fail_msg: >-
+              Zu wenig Platz für die Offline-Backups: nötig ca. {{ _db2_backup_need }} MB,
+              frei in {{ db2_work_dir }} {{ _db2_free_backup.stdout }} MB.
