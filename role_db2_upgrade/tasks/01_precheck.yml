@@ -134,7 +134,9 @@
           changed_when: false
 
         - name: Freien Platz in db2_work_dir lesen
-          ansible.builtin.shell: "df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+          ansible.builtin.shell: "set -o pipefail; df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+          args:
+            executable: /bin/bash
           register: _db2_free_backup
           changed_when: false
 

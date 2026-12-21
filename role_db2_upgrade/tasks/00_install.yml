@@ -48,15 +48,19 @@
         mode: "0750"
 
     - name: Freien Platz für das Entpacken lesen
-      ansible.builtin.shell: "df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+      ansible.builtin.shell: "set -o pipefail; df -Pm {{ db2_work_dir }} | awk 'NR==2{print $4}'"
+      args:
+        executable: /bin/bash
       register: _db2_free_extract
       changed_when: false
 
     # db2_new_path existiert vor der Installation meist noch nicht -> nächstes vorhandenes Elternverzeichnis.
     - name: Freien Platz für die Installation lesen
       ansible.builtin.shell: >
-        p={{ db2_new_path }}; while [ ! -d "$p" ]; do p=$(dirname "$p"); done;
+        set -o pipefail; p={{ db2_new_path }}; while [ ! -d "$p" ]; do p=$(dirname "$p"); done;
         df -Pm "$p" | awk 'NR==2{print $4}'
+      args:
+        executable: /bin/bash
       register: _db2_free_install
       changed_when: false
 
