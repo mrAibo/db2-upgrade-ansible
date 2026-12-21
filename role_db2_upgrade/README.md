@@ -6,12 +6,15 @@ In-Place-Upgrade einer Db2-Instanz von 11.5 auf 12.1 (Single-Partition, ohne HAD
 
 | Datei | Was passiert | Downtime |
 |---|---|---|
-| `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, `db2_install`, aufräumen | nein |
-| `01_precheck` (immer) | Variablen, Lizenzdatei, 12.1-Binaries vorhanden, Version via `db2level`, HADR-Rolle = STANDARD, Text Search erkennen, Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade` je DB | nein |
-| `02_prepare` | `db2look`/cfg/`db2set` sichern, Apps stoppen, `db2stop force` (SQL1032N toleriert), `db2start`, Offline-Backup je DB | **ja, ab hier** |
+| `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, optional `db2prereqcheck -i` (`db2_prereqcheck: true` bzw. Wrapper `-p`), `db2_install`, aufräumen | nein |
+| `01_precheck` (immer) | Variablen, Lizenzdatei (Pflicht), 12.1-Binaries vorhanden, Version via `db2level`, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade` je DB | nein |
+| `02_prepare` | `db2look`/cfg/`db2set`/`db2licm -l`/Node- und DCS-Directory/Crontab sichern, Apps stoppen, noch verbundene Applikationen anzeigen (`applications_before_stop.txt`), DBs deaktivieren, `db2stop force` (SQL1032N toleriert), `db2start`, Offline-Backup je DB | **ja, ab hier** |
 | `03_upgrade_instance` | `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
 | `04_upgrade_databases` | `db2start`, `UPGRADE DATABASE … REBINDALL` nur für DBs mit SQL5035N | ja |
-| `05_post` | `db2licm -a`, Version + Connect prüfen, optional `reorgchk`, Apps starten | endet |
+| `05_post` | `db2licm -a`, `db2licm -l` (bricht ab bei nur Trial/Community/Developer), Version + Connect prüfen, optional `reorgchk`, Apps starten | endet |
+| `06_cleanup` (optional) | Nur explizit, nach Stabilisierung: Explain-Tabellen migrieren (`db2exmig`), alte Kopie `db2_old_path` entfernen (`db2_deinstall -a`), wenn `db2ilist` dort keine Instanz mehr zeigt | nein |
+
+`db2prereqcheck` läuft nur, wenn 00 wirklich installiert (nur dann wird das Image entpackt).
 
 Idempotent: Sind die 12.1-Binaries schon installiert, macht 00 nichts. Ist die Instanz schon auf 12.1, werden 02/03 übersprungen;
 04 upgradet nur DBs, die noch SQL5035N liefern.
@@ -53,11 +56,12 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 | `db2_media_archive` | `<mount>/v12.1_linuxx64_server_dec.tar.gz` | **Exakter** Pfad und Dateiname des 12.1-Archivs (Patch) |
 | `db2_databases` | `[]` | Alle lokalen DBs der Instanz, z. B. `[ICMNLSDB, RMDB]` (`db2 list db directory`) |
 | `db2_work_dir` | `/db2backup/upgrade_12_1` | Lokales FS mit Platz für alle Offline-Backups + ca. 6 GB zum Entpacken |
-| `db2_license_file` | `""` | Pfad zur 12.1-Lizenzdatei (leer = `db2licm -a` entfällt) |
+| `db2_license_file` | `""` | **Pflicht**: Pfad zur 12.1-Lizenzdatei – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial |
 | `db2_app_stop_cmds` / `db2_app_start_cmds` | `[]` | Stop/Start von CM Library Server, Resource Manager, WebSphere |
 | `db2_instance` / `db2_fenced_user` | `db2inst1` / `db2fenc1` | Nur ändern, wenn abweichend |
 | `db2_iupgrade_extra_args` | `""` | `-j "TEXT_SEARCH"`, falls Db2 Text Search genutzt wird (01 meldet es) |
 | `db2_snapshot_cmd` | `""` | Optional: Storage-Snapshot als Rollback-Punkt |
+| `db2_old_path` | `/opt/ibm/db2/V11.5` | Optional: alte Kopie, die `06_cleanup` entfernt |
 
 ### Checkliste
 
@@ -65,25 +69,29 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 2. Archiv als root lesbar: `sudo test -r <db2_media_archive> && echo ok` (bei NFS `root_squash` beachten).
 3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
 4. Inventory + host_vars aus `examples/` anlegen, alle `ANPASSEN`-Zeilen prüfen.
-5. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
-6. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
+5. Lizenzdatei für 12.1 bereitlegen und `db2_license_file` setzen.
+6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, prüft Platz, HADR, Text Search, `db2ckupgrade`.
+7. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
 
 ## Wrapper
 
 `db2_upgrade.sh` (neben `db2_upgrade.yml`) ruft das Playbook immer für genau einen Host auf und schreibt ein Log je Lauf.
 
 ```bash
-./db2_upgrade.sh -l HOST [-i INVENTORY] [-y] <befehl> [-- weitere ansible-playbook-Argumente]
+./db2_upgrade.sh -l HOST [-i INVENTORY] [-y] [-p] <befehl> [-- weitere ansible-playbook-Argumente]
 
 ./db2_upgrade.sh -l db2prod01 precheck                      # 00 + 01, keine Downtime
+./db2_upgrade.sh -l db2prod01 -p precheck                   # dito, mit db2prereqcheck vor db2_install
 ./db2_upgrade.sh -l db2prod01 upgrade                       # 02..05, fragt nach dem Hostnamen
 ./db2_upgrade.sh -l db2prod01 resume 04_upgrade_databases   # ab Schritt 04 weiter
 ./db2_upgrade.sh -l db2prod01 -y steps 05_post -- -vv       # genau diese Schritte, ohne Rückfrage
+./db2_upgrade.sh -l db2prod01 cleanup                       # 06_cleanup, erst nach Stabilisierung
 ```
 
 - `-l` ist Pflicht und muss ein einzelner Host sein (kein `,` `:` `*` `!` `&`).
 - `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory`.
-- Vor `upgrade`/`resume`/`steps` muss der Hostname eingetippt werden; `-y` überspringt das.
+- `-p` setzt `db2_prereqcheck: true`; `cleanup` ist nur über `cleanup` oder `steps 06_cleanup` erreichbar, nie über `upgrade`/`resume`.
+- Vor `upgrade`/`resume`/`steps`/`cleanup` muss der Hostname eingetippt werden; `-y` überspringt das.
 - Logs: `${DB2_UPGRADE_LOG_DIR:-<Skriptverzeichnis>/logs}/db2_upgrade_<host>_<befehl>_<Zeitstempel>.log`.
 - Exit-Code = Exit-Code von `ansible-playbook`; ungültige Aufrufe enden mit 2.
 - Test: `bash role_db2_upgrade/tests/test_db2_upgrade_sh.sh` (Stub statt Ansible).

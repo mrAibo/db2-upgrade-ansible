@@ -4,39 +4,43 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STEPS_ALL=(02_prepare 03_upgrade_instance 04_upgrade_databases 05_post)
+STEPS_OK=("${STEPS_ALL[@]}" 06_cleanup)   # erlaubt für "steps"; 06 nie in upgrade/resume
 
 usage() {
   cat <<EOF
-Aufruf: $(basename "$0") -l HOST [-i INVENTORY] [-y] <befehl> [-- weitere ansible-playbook-Argumente]
+Aufruf: $(basename "$0") -l HOST [-i INVENTORY] [-y] [-p] <befehl> [-- weitere ansible-playbook-Argumente]
 
 Befehle:
   precheck            00_install + 01_precheck, keine Downtime
   upgrade             kompletter Lauf (02_prepare .. 05_post)
   resume <schritt>    ab diesem Schritt weiter (${STEPS_ALL[*]})
-  steps <s1> [s2...]  genau diese Schritte
+  steps <s1> [s2...]  genau diese Schritte (${STEPS_OK[*]})
+  cleanup             nur 06_cleanup (Explain-Tabellen, alte Kopie entfernen) – erst nach Stabilisierung
 
 Optionen:
   -l HOST       Pflicht, genau ein Host (keine Muster/Listen)
   -i INVENTORY  Standard: \$DB2_UPGRADE_INVENTORY oder "inventory"
   -y            keine Rückfrage vor Downtime-Schritten
+  -p            db2prereqcheck vor db2_install (nur wenn 00_install wirklich installiert)
   -h            diese Hilfe
 EOF
 }
 
 die() { echo "FEHLER: $1" >&2; exit "${2:-1}"; }
 
-check_step() {
-  local s
-  for s in "${STEPS_ALL[@]}"; do [[ "$1" == "$s" ]] && return 0; done
-  die "Unbekannter Schritt '$1' (erlaubt: ${STEPS_ALL[*]})" 2
+check_step() {  # check_step <schritt> <erlaubte...>
+  local step="$1" s; shift
+  for s in "$@"; do [[ "$step" == "$s" ]] && return 0; done
+  die "Unbekannter Schritt '$step' (erlaubt: $*)" 2
 }
 
-host="" inventory="${DB2_UPGRADE_INVENTORY:-inventory}" yes=0
-while getopts ":l:i:yh" opt; do
+host="" inventory="${DB2_UPGRADE_INVENTORY:-inventory}" yes=0 prereq=0
+while getopts ":l:i:yph" opt; do
   case "$opt" in
     l) host="$OPTARG" ;;
     i) inventory="$OPTARG" ;;
     y) yes=1 ;;
+    p) prereq=1 ;;
     h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -55,7 +59,7 @@ case "$cmd" in
   upgrade) steps=("${STEPS_ALL[@]}") ;;
   resume)
     [[ $# -ge 1 && "$1" != "--" ]] || die "resume braucht einen Schritt" 2
-    check_step "$1"
+    check_step "$1" "${STEPS_ALL[@]}"
     found=0
     for s in "${STEPS_ALL[@]}"; do
       [[ "$s" == "$1" ]] && found=1
@@ -63,8 +67,9 @@ case "$cmd" in
     done
     shift ;;
   steps)
-    while [[ $# -gt 0 && "$1" != "--" ]]; do check_step "$1"; steps+=("$1"); shift; done
+    while [[ $# -gt 0 && "$1" != "--" ]]; do check_step "$1" "${STEPS_OK[@]}"; steps+=("$1"); shift; done
     [[ ${#steps[@]} -gt 0 ]] || die "steps braucht mindestens einen Schritt" 2 ;;
+  cleanup) steps=(06_cleanup) ;;
   *) die "Unbekannter Befehl '$cmd'" 2 ;;
 esac
 [[ $# -gt 0 && "$1" == "--" ]] && shift   # Rest geht unverändert an ansible-playbook
@@ -76,10 +81,12 @@ command -v "$playbook" >/dev/null 2>&1 || die "ansible-playbook nicht gefunden (
 # JSON-Liste der Schritte, z. B. ["04_upgrade_databases","05_post"]
 json=""
 for s in "${steps[@]+"${steps[@]}"}"; do json+="${json:+,}\"$s\""; done
-extra_vars="{\"db2_upgrade_steps\": [$json]}"
+extra_vars="{\"db2_upgrade_steps\": [$json]"
+if (( prereq )); then extra_vars+=', "db2_prereqcheck": true'; fi
+extra_vars+="}"
 
 if [[ ${#steps[@]} -gt 0 && $yes -eq 0 ]]; then
-  echo "ACHTUNG: Schritte ${steps[*]} auf $host bedeuten Downtime."
+  echo "ACHTUNG: Schritte ${steps[*]} auf $host bedeuten Downtime bzw. Änderungen am System."
   read -r -p "Zur Bestätigung den Hostnamen eingeben: " answer || answer=""
   [[ "$answer" == "$host" ]] || die "Abgebrochen (Eingabe '$answer' ≠ '$host')."
 fi

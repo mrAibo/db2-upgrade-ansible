@@ -1,0 +1,64 @@
+---
+# Optional, nur explizit aufrufen und erst nach Stabilisierung: Explain-Tabellen migrieren, alte Kopie entfernen.
+- name: Instanz muss auf der Zielversion sein
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2level"
+  become: true
+  become_user: "{{ db2_instance }}"
+  register: _db2level_cleanup
+  changed_when: false
+  failed_when: ("DB2 v" ~ db2_target_version) not in _db2level_cleanup.stdout
+
+- name: Explain-Schemas je DB lesen
+  ansible.builtin.shell: >
+    . ~{{ db2_instance }}/sqllib/db2profile &&
+    db2 connect to {{ item }} >/dev/null &&
+    db2 -x "select distinct rtrim(tabschema) from syscat.tables where tabname = 'EXPLAIN_INSTANCE'";
+    rc=$?; db2 terminate >/dev/null; exit $rc
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ db2_databases }}"
+  register: _db2_explain_schemas
+  changed_when: false
+  failed_when: _db2_explain_schemas.rc not in [0, 1]   # 1 = keine Zeilen
+
+# Liste von [DB, Schema]-Paaren
+- name: Explain-Tabellen sammeln
+  ansible.builtin.set_fact:
+    _db2_explain: "{{ _db2_explain | default([]) + [item.item] | product(item.stdout_lines | map('trim') | select | list) | list }}"
+  loop: "{{ _db2_explain_schemas.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Explain-Tabellen migrieren (db2exmig)
+  ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2exmig -d {{ item.0 }} -e {{ item.1 }}"
+  become: true
+  become_user: "{{ db2_instance }}"
+  loop: "{{ _db2_explain | default([]) }}"
+  changed_when: true
+
+- name: Alte Kopie suchen
+  ansible.builtin.stat:
+    path: "{{ db2_old_path }}/instance/db2ilist"
+  register: _db2_old_ilist
+
+- name: Alte Kopie nicht gefunden
+  ansible.builtin.debug:
+    msg: "Alte Kopie unter {{ db2_old_path }} nicht gefunden – Deinstallation übersprungen."
+  when: not _db2_old_ilist.stat.exists
+
+- name: Alte Kopie entfernen
+  when: _db2_old_ilist.stat.exists
+  block:
+    - name: Instanzen der alten Kopie lesen
+      ansible.builtin.command: "{{ db2_old_path }}/instance/db2ilist"
+      register: _db2_old_instances
+      changed_when: false
+
+    - name: Keine Instanz darf die alte Kopie noch nutzen
+      ansible.builtin.assert:
+        that: _db2_old_instances.stdout | trim | length == 0
+        fail_msg: "Instanzen nutzen noch die alte Kopie {{ db2_old_path }}: {{ _db2_old_instances.stdout_lines | join(', ') }}"
+
+    - name: Alte Kopie deinstallieren (db2_deinstall)
+      ansible.builtin.command: "{{ db2_old_path }}/install/db2_deinstall -a -l {{ db2_work_dir }}/db2_deinstall_old.log"
+      changed_when: true

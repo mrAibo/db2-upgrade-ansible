@@ -11,6 +11,10 @@
         db2level        > "$d/db2level.txt"
         db2set -all     > "$d/db2set.txt"
         db2 get dbm cfg > "$d/dbm_cfg.txt"
+        db2licm -l      > "$d/db2licm.txt" || true
+        db2 list node directory > "$d/node_dir.txt" 2>&1 || true
+        db2 list dcs directory  > "$d/dcs_dir.txt" 2>&1 || true
+        crontab -l > "$d/crontab_{{ db2_instance }}.txt" 2>/dev/null || true
         {% for db in db2_databases %}
         db2 get db cfg for {{ db }} > "$d/db_cfg_{{ db }}.txt"
         db2look -d {{ db }} -e -l -x -o "$d/ddl_{{ db }}.sql"
@@ -25,6 +29,35 @@
       ansible.builtin.shell: "{{ item }}"
       loop: "{{ db2_app_stop_cmds }}"
       changed_when: true
+
+    # SQL1611W (rc 2) = keine Applikationen verbunden.
+    - name: Noch verbundene Applikationen
+      ansible.builtin.shell: >
+        set -o pipefail;
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        db2 list applications | tee {{ db2_work_dir }}/config/applications_before_stop.txt
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: "{{ db2_instance }}"
+      register: _db2_apps
+      changed_when: false
+      failed_when: false
+
+    - name: Verbundene Applikationen anzeigen
+      ansible.builtin.debug:
+        msg: "{{ ['Achtung: noch verbunden – werden mit db2stop force getrennt'] + _db2_apps.stdout_lines }}"
+      when: "'SQL1611W' not in _db2_apps.stdout"
+
+    # rc 2 = Warnung, z. B. SQL1496W (DB nicht aktiv) oder SQL1495W.
+    - name: Datenbanken deaktivieren
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 deactivate db {{ item }}"
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      register: _db2_deact
+      changed_when: true
+      failed_when: _db2_deact.rc not in [0, 2]
 
     # SQL1032N = Instanz läuft schon nicht (z. B. Rerun nach abgebrochenem db2iupgrade).
     - name: Instanz stoppen (alle Verbindungen trennen)

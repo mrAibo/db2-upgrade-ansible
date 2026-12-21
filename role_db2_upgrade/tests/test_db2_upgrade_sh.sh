@@ -61,6 +61,15 @@ check "resume 04 -> 04 und 05" eval 'has "{\"db2_upgrade_steps\": [\"04_upgrade_
 run "" -l db2prod01 -y steps 03_upgrade_instance -- --check -vv
 check "Argumente nach -- durchgereicht" eval 'has "{\"db2_upgrade_steps\": [\"03_upgrade_instance\"]}" && has --check && has -vv'
 
+run "" -l db2prod01 -p precheck
+check "-p precheck -> db2_prereqcheck true" eval 'has "{\"db2_upgrade_steps\": [], \"db2_prereqcheck\": true}"'
+
+run "" -l db2prod01 -y cleanup
+check "cleanup -y -> nur 06_cleanup" eval 'has "{\"db2_upgrade_steps\": [\"06_cleanup\"]}"'
+
+run "" -l db2prod01 -y resume 06_cleanup
+check "resume 06_cleanup -> rc 2" eval '[[ $rc -eq 2 ]] && ! called'
+
 STUB_RC=3 run "" -l db2prod01 precheck
 check "Stub rc 3 -> Wrapper rc 3" eval '[[ $rc -eq 3 ]] && grep -q FEHLGESCHLAGEN "$TMP/stdout"'
 

@@ -5,17 +5,20 @@
       - db2_databases | length > 0
     fail_msg: "db2_databases muss gesetzt sein (lokale DBs der Instanz {{ db2_instance }})."
 
+- name: Lizenzdatei muss gesetzt sein
+  ansible.builtin.assert:
+    that: db2_license_file | length > 0
+    fail_msg: "Lizenz ist Pflicht – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial; db2_license_file setzen."
+
 - name: Lizenzdatei prüfen
   ansible.builtin.stat:
     path: "{{ db2_license_file }}"
   register: _db2_license_stat
-  when: db2_license_file | length > 0
 
 - name: Lizenzdatei muss vorhanden sein
   ansible.builtin.assert:
     that: _db2_license_stat.stat.exists
     fail_msg: "Lizenzdatei {{ db2_license_file }} fehlt (db2_license_file prüfen)."
-  when: db2_license_file | length > 0
 
 # Sicherheitsnetz – 00_install hat die Binaries normalerweise schon installiert.
 - name: Prüfen, ob die Zielversion installiert ist
@@ -106,6 +109,37 @@
         fail_msg: >-
           {{ _db2_ts_dbs | join(', ') }} nutzen Db2 Text Search –
           db2_iupgrade_extra_args: '-j "TEXT_SEARCH"' setzen (ggf. mit Service-Name/Port).
+
+    # ADMINTABINFO kann bei DBs mit vielen Tabellen etwas dauern.
+    - name: Pending-Zustände je DB lesen
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        db2 connect to {{ item }} >/dev/null &&
+        db2 -x "select
+        (select count(*) from sysibmadm.admintabinfo where reorg_pending = 'Y' or load_status is not null or available = 'N'),
+        (select count(*) from syscat.tables where status = 'C'),
+        (select count(*) from table(mon_get_tablespace('', -2)) t where tbsp_state <> 'NORMAL'),
+        (select coalesce(sum(num_indoubt_trans), 0) from table(mon_get_transaction_log(-2)) t)
+        from sysibm.sysdummy1"; rc=$?; db2 terminate >/dev/null; exit $rc
+      become: true
+      become_user: "{{ db2_instance }}"
+      loop: "{{ db2_databases }}"
+      register: _db2_pending
+      changed_when: false
+
+    - name: Keine Pending-Zustände
+      vars:
+        _n: "{{ item.stdout.split() | map('int') | list }}"
+      ansible.builtin.assert:
+        that: _n | length == 4 and _n | sum == 0
+        fail_msg: >-
+          {{ item.item }}: Tabellen reorg/load pending/nicht verfügbar: {{ _n[0] | default('?') }},
+          Tabellen set integrity pending: {{ _n[1] | default('?') }},
+          Tablespaces nicht NORMAL: {{ _n[2] | default('?') }},
+          Indoubt-Transaktionen: {{ _n[3] | default('?') }} – vor dem Upgrade bereinigen.
+      loop: "{{ _db2_pending.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     # Läuft bei laufenden Apps nur mit Shared-Checks; db2iupgrade prüft später exklusiv.
     - name: db2ckupgrade mit den neuen Binaries

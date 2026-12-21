@@ -1,6 +1,7 @@
 ---
 # Reihenfolge der Schritte = Task-Dateien. 00_install und 01_precheck laufen immer vorab.
 # Nur Precheck (Trockenlauf):  -e '{"db2_upgrade_steps": []}'
+# Optional 06_cleanup (alte Kopie entfernen): nur explizit, nach Stabilisierung, z. B. -e '{"db2_upgrade_steps": ["06_cleanup"]}'
 db2_upgrade_steps:
   - 02_prepare             # Konfig sichern, Apps stoppen, Offline-Backup
   - 03_upgrade_instance    # db2stop, Snapshot-Hook, db2iupgrade
@@ -10,6 +11,7 @@ db2_upgrade_steps:
 db2_instance: db2inst1
 db2_fenced_user: db2fenc1
 db2_new_path: /opt/ibm/db2/V12.1     # fehlt 12.1 hier, installiert 00_install aus dem Archiv
+db2_old_path: /opt/ibm/db2/V11.5     # alte Kopie, wird von 06_cleanup entfernt
 db2_target_version: "12.1"
 db2_databases: []                    # ANPASSEN (Pflicht), z. B. [ICMNLSDB, RMDB]
 
@@ -18,11 +20,12 @@ db2_media_archive: "{{ db2_media_mount }}/v12.1_linuxx64_server_dec.tar.gz"   # 
 db2_media_extract_dir: "{{ db2_work_dir }}/image"   # lokal entpackt, nach erfolgreicher Installation gelöscht
 db2_min_free_mb_extract: 6000        # frei in db2_work_dir (Archiv entpackt ca. 3-4 GB)
 db2_min_free_mb_install: 3000        # frei auf dem Dateisystem von db2_new_path
+db2_prereqcheck: false               # true = db2prereqcheck aus dem Image vor db2_install (nur wenn 00 wirklich installiert)
 
 db2_work_dir: /db2backup/upgrade_12_1   # Konfig-Snapshot, ckupgrade-Logs, Backups
 db2_backup_opts: compress
 db2_iupgrade_extra_args: ""          # z. B. -j "TEXT_SEARCH"
-db2_license_file: ""                 # leer = db2licm -a wird übersprungen
+db2_license_file: ""                 # ANPASSEN (Pflicht): 12.1-Lizenzdatei (.lic), z. B. db2std_vpc.lic
 
 db2_app_stop_cmds: []                # als root, vor dem Backup (CM, RM, WebSphere ...)
 db2_app_start_cmds: []               # als root, ganz am Ende

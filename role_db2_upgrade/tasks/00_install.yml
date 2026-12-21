@@ -87,6 +87,17 @@
         remote_src: true
         creates: "{{ db2_media_extract_dir }}/server_dec/db2_install"
 
+    # Nur im Image-Verzeichnis lauffähig; -i = Voraussetzungen (ohne pureScale) für die neueste Version im Image.
+    - name: db2prereqcheck (optional)
+      ansible.builtin.shell: "set -o pipefail; ./db2prereqcheck -i 2>&1 | tee {{ db2_work_dir }}/db2prereqcheck.out"
+      args:
+        chdir: "{{ db2_media_extract_dir }}/server_dec"
+        executable: /bin/bash
+      when: db2_prereqcheck | bool
+      register: _db2_prereq
+      changed_when: false
+      failed_when: _db2_prereq.rc != 0 or 'DBT3533I' not in _db2_prereq.stdout   # DBT3533I = alle Voraussetzungen erfüllt
+
     # db2_install ist in 12.1 deprecated, aber unterstützt; bei Entfernung durch IBM auf "db2setup -r" umstellen.
     # -y = Lizenzbedingungen akzeptiert (mit dem Kauf durch den Kunden).
     - name: db2_install

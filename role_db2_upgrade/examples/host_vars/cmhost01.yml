@@ -16,7 +16,7 @@ db2_new_path: /opt/ibm/db2/V12.1           # Zielverzeichnis der 12.1-Installati
 db2_work_dir: /db2backup/upgrade_12_1      # ANPASSEN: lokales FS mit Platz für Backups aller DBs + ca. 6 GB
 
 # --- Lizenz ----------------------------------------------------------------
-db2_license_file: /mnt/db2media/db2std_vpc.lic   # ANPASSEN: 12.1-Lizenzdatei, "" = db2licm wird übersprungen
+db2_license_file: /mnt/db2media/db2std_vpc.lic   # ANPASSEN (Pflicht): 12.1-Lizenzdatei, sonst Community Edition/Trial
 
 # --- Db2 Text Search (01_precheck bricht ab, wenn genutzt und hier leer) ----
 db2_iupgrade_extra_args: ""                # ggf. '-j "TEXT_SEARCH"'
