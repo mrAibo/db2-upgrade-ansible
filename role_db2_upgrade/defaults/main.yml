@@ -12,6 +12,9 @@ db2_instance: db2inst1
 db2_fenced_user: db2fenc1
 db2_new_path: /opt/ibm/db2/V12.1     # fehlt 12.1 hier, installiert 00_install aus dem Archiv
 db2_old_path: /opt/ibm/db2/V11.5     # alte Kopie, wird von 06_cleanup entfernt
+db2_old_path_check:                  # 06 bricht ab, wenn hier noch Verweise auf db2_old_path stehen (Globs erlaubt)
+  - /etc/systemd/system
+  - /opt/IBM/WebSphere/AppServer/profiles/*/config
 db2_target_version: "12.1"
 db2_databases: []                    # leer = alle lokalen DBs der Instanz; sonst müssen alle aufgeführt sein
 

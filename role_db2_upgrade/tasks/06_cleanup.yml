@@ -59,6 +59,19 @@
         that: _db2_old_instances.stdout | trim | length == 0
         fail_msg: "Instanzen nutzen noch die alte Kopie {{ db2_old_path }}: {{ _db2_old_instances.stdout_lines | join(', ') }}"
 
+    # Z. B. JDBC-Pfade in WebSphere (variables.xml) oder systemd-Units: würden nach der Deinstallation ins Leere zeigen.
+    - name: Verweise auf die alte Kopie suchen
+      ansible.builtin.shell: "grep -rlIF -- '{{ db2_old_path }}' {{ db2_old_path_check | join(' ') }}"
+      when: db2_old_path_check | length > 0
+      register: _db2_old_refs
+      changed_when: false
+      failed_when: false   # rc 1 = keine Treffer; Treffer zählen auch, wenn einzelne Pfade fehlen (rc 2)
+
+    - name: Nichts darf mehr auf die alte Kopie verweisen
+      ansible.builtin.assert:
+        that: _db2_old_refs.stdout | default('') | length == 0
+        fail_msg: "Verweise auf {{ db2_old_path }} zuerst umstellen: {{ _db2_old_refs.stdout_lines | default([]) | join(', ') }}"
+
     - name: Alte Kopie deinstallieren (db2_deinstall)
       ansible.builtin.command: "{{ db2_old_path }}/install/db2_deinstall -a -l {{ db2_work_dir }}/db2_deinstall_old.log"
       changed_when: true

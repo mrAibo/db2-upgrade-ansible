@@ -12,7 +12,7 @@ In-Place-Upgrade einer Db2-Instanz von 11.5 auf 12.1 (Single-Partition, ohne HAD
 | `03_upgrade_instance` | Backup je DB oder Snapshot-Hook vorhanden, `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
 | `04_upgrade_databases` | `db2start`, `UPGRADE DATABASE … REBINDALL` nur für DBs mit SQL5035N | ja |
 | `05_post` | Version + Connect prüfen, optional `reorgchk`, Apps starten | endet |
-| `06_cleanup` (optional) | Nur explizit, nach Stabilisierung: Explain-Tabellen migrieren (`db2exmig`), alte Kopie `db2_old_path` entfernen (`db2_deinstall -a`), wenn `db2ilist` dort keine Instanz mehr zeigt | nein |
+| `06_cleanup` (optional) | Nur explizit, nach Stabilisierung: Explain-Tabellen migrieren (`db2exmig`), abbrechen, wenn WebSphere-Konfiguration oder systemd-Units noch auf `db2_old_path` verweisen (`db2_old_path_check`), alte Kopie entfernen (`db2_deinstall -a`), wenn `db2ilist` dort keine Instanz mehr zeigt | nein |
 
 `db2prereqcheck` läuft nur, wenn 00 wirklich installiert (nur dann wird das Image entpackt).
 
@@ -26,7 +26,7 @@ keine Verbindungen annehmen. Dann als Instanz-Owner `<db2_new_path>/bin/db2ckupg
 ## Voraussetzungen
 
 - Das Update-Dateisystem ist unter `db2_media_mount` bereits gemountet (fstab/autofs/manuell – die Rolle mountet nichts).
-- `db2_media_archive` (`.tar.gz`, entpackt nach `server_dec/`) ist für root lesbar – Achtung bei NFS mit `root_squash`.
+- `db2_media_archive` (`.tar.gz`, Server-Image oder Universal Fix Pack bzw. Special Build) ist für root lesbar – Achtung bei NFS mit `root_squash`.
   Entfällt, wenn Db2 12.1 schon unter `db2_new_path` installiert ist.
 - Genug Platz in `db2_work_dir` für Entpacken und Offline-Backups sowie für `db2_new_path` (wird in 00/01 geprüft).
 - SSH-User ohne root: Paket `acl` auf dem Host (Ansible wechselt per `become` zum Instanz-Owner).
@@ -111,6 +111,12 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
   `docker run --rm --tmpfs /mnt/db2media -v "$PWD":/src:ro python:3.12-slim bash /src/role_db2_upgrade/tests/e2e_docker.sh`
   Prüft den Ablauf, nicht echtes Db2 – ein Lauf auf einem Testsystem bleibt nötig.
 
+## Externe Backup-Software (Log-Archivierung über `VENDOR:`/TSM)
+
+- Backup-Jobs für das Wartungsfenster aussetzen; ein laufender Job kann Offline-Backup und Upgrade blockieren.
+- Vorab klären, ob der installierte Agent Db2 12.1 unterstützt. Scheitert die Archivierung, läuft das aktive Log-Verzeichnis voll.
+- Nach dem Upgrade: `db2 archive log for db <DB>` testen und ein neues Voll-Backup erstellen.
+
 ## Rollback (manuell, bewusst nicht automatisiert)
 
 Ein Downgrade von 12.1 auf 11.5 gibt es nicht.
@@ -121,7 +127,8 @@ Ein Downgrade von 12.1 auf 11.5 gibt es nicht.
    - Backup-Images in `db2_work_dir` prüfen (`db2ckbkp <image>`), **bevor** etwas gelöscht wird.
    - Unter 12.1: `db2 drop database <DB>` je DB, dann als root `<db2_new_path>/instance/db2idrop <inst>`.
    - Instanz mit `db2icrt` aus 11.5 neu anlegen, dbm cfg und `db2set` aus `db2_work_dir/config` wiederherstellen.
-   - `db2 restore db <DB> from <db2_work_dir> taken at <Timestamp>`; die Timestamps gibt `02_prepare` aus.
+   - `db2 restore db <DB> from <db2_work_dir> taken at <Timestamp> without rolling forward`
+     (ohne den Zusatz bleibt eine DB mit Log-Archivierung im Zustand *rollforward pending*); die Timestamps gibt `02_prepare` aus.
 
 ## Nicht abgedeckt
 

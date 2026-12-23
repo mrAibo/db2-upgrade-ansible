@@ -100,11 +100,27 @@
         dest: "{{ db2_media_extract_dir }}"
         remote_src: true
 
+    # server_dec/, universal/ (Fix Pack, Special Build) ...: das oberste Verzeichnis hängt vom Image ab.
+    - name: Image-Verzeichnis suchen
+      ansible.builtin.find:
+        paths: "{{ db2_media_extract_dir }}"
+        patterns: db2_install
+        recurse: true
+        depth: 2
+      register: _db2_image
+
+    - name: Archiv muss genau ein Db2-Image enthalten
+      ansible.builtin.assert:
+        that: _db2_image.matched == 1
+        fail_msg: >-
+          {{ _db2_image.matched }}x db2_install unter {{ db2_media_extract_dir }}/*/ gefunden, erwartet 1.
+          Bei 0: db2_media_archive ist kein Server-/Universal-Image. Bei mehr: {{ db2_media_extract_dir }} löschen (Rest eines früheren Laufs).
+
     # Nur im Image-Verzeichnis lauffähig; -i = Voraussetzungen (ohne pureScale) für die neueste Version im Image.
     - name: db2prereqcheck (optional)
       ansible.builtin.shell: "set -o pipefail; ./db2prereqcheck -i 2>&1 | tee {{ db2_work_dir }}/db2prereqcheck.out"
       args:
-        chdir: "{{ db2_media_extract_dir }}/server_dec"
+        chdir: "{{ _db2_image.files[0].path | dirname }}"
         executable: /bin/bash
       when: db2_prereqcheck | bool
       register: _db2_prereq
@@ -115,7 +131,7 @@
     # -y = Lizenzbedingungen akzeptiert (mit dem Kauf durch den Kunden).
     - name: db2_install
       ansible.builtin.command: >
-        {{ db2_media_extract_dir }}/server_dec/db2_install -b {{ db2_new_path }}
+        {{ _db2_image.files[0].path }} -b {{ db2_new_path }}
         -p SERVER -f NOTSAMP -y -n -l {{ db2_work_dir }}/db2_install.log
       changed_when: true
 

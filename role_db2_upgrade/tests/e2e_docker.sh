@@ -17,14 +17,14 @@ cp "$F" /usr/local/bin/systemctl
 echo "export PATH=$B:\$PATH" > ~db2inst1/sqllib/db2profile
 
 # Image-Attrappe: db2_install legt die Binaries unter -b <Pfad> an
-mkdir -p /tmp/i/server_dec && cp "$F" /tmp/i/server_dec/fake
-cat > /tmp/i/server_dec/db2_install <<'E'
+mkdir -p /tmp/i/universal && cp "$F" /tmp/i/universal/fake
+cat > /tmp/i/universal/db2_install <<'E'
 #!/bin/bash
 p=$2; mkdir -p $p/{instance,bin,adm}
 for f in instance/db2iupgrade bin/db2ckupgrade adm/db2licm; do cp "$(dirname "$0")/fake" "$p/$f"; done
 E
-chmod 755 /tmp/i/server_dec/*
-tar -C /tmp/i -czf /mnt/db2media/img.tar.gz server_dec
+chmod 755 /tmp/i/universal/*
+tar -C /tmp/i -czf /mnt/db2media/img.tar.gz universal
 echo good > /mnt/db2media/ok.lic; echo trial > /mnt/db2media/bad.lic
 
 cat > /tmp/inv.ini <<'E'
@@ -71,6 +71,9 @@ run -l h1 -y upgrade;           check "erneuter Lauf bei gestoppter Instanz" '[[
 check "Db2 am Ende unter systemd, nie an aktivem Dienst vorbei gestoppt" '[[ -e /fake/unit_active && -e /fake/running ]] && ! called UNIT-RACE && [[ $(line "systemctl start") -lt $(line "app start") ]]'
 check "Reihenfolge stop < backup < iupgrade < upgrade db < start" '[[ $(line "app stop") -lt $(line "backup db") && $(line "backup db") -lt $(line db2iupgrade) && $(line db2iupgrade) -lt $(line "upgrade database") && $(line "upgrade database") -lt $(line "app start") ]]'
 run -l h1 -y upgrade;           check "Lauf auf fertigem System: kein zweites Upgrade" '[[ $rc -eq 0 ]] && ! called db2iupgrade && ! called "upgrade database" && ! called "backup db"'
+mkdir -p /etc/systemd/system; echo "ExecStart=/opt/ibm/db2/V11.5/bin/db2fmcd" > /etc/systemd/system/db2fmcd.service
+run -l h1 -y cleanup;           check "cleanup bricht bei Verweisen auf die alte Kopie ab" '[[ $rc -ne 0 && -d /opt/ibm/db2/V11.5 ]] && grep -q "zuerst umstellen: /etc/systemd/system/db2fmcd.service" /tmp/out'
+rm /etc/systemd/system/db2fmcd.service
 run -l h1 -y cleanup;           check "cleanup: db2exmig nur ICMNLSDB, alte Kopie weg" '[[ $rc -eq 0 && ! -d /opt/ibm/db2/V11.5 && $(grep -c db2exmig /fake/calls) -eq 1 ]] && called "db2exmig -d ICMNLSDB -e SYSTOOLS"'
 fi
 

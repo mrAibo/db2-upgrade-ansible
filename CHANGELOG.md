@@ -3,9 +3,12 @@
 ## 2026-12-23
 
 ### Neu
+- Neben `server_dec`-Images funktionieren auch Universal Fix Packs und Special Builds.
+- `06_cleanup` bricht ab, solange WebSphere oder systemd auf die alte Kopie verweisen (`db2_old_path_check`).
 - `db2_systemd_service`: Db2 wird über seine systemd-Unit gestoppt und am Ende wieder darüber gestartet.
 
 ### Behoben
+- README: Rollback einer DB mit Log-Archivierung braucht `without rolling forward`.
 - Precheck auf deutschsprachigen Instanzen: Db2 antwortet auch mit `LC_ALL=C` deutsch. HADR-Rolle kommt jetzt per SQL, das DB-Verzeichnis wird sprachunabhängig gelesen.
 
 ### Geändert
