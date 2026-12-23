@@ -59,6 +59,13 @@
       changed_when: true
       failed_when: _db2_deact.rc not in [0, 2]
 
+    # Zuerst über systemd: endet die Instanz bei aktivem Dienst, führt systemd dessen ExecStop (db2stop force)
+    # zeitversetzt aus und könnte die hier neu gestartete Instanz treffen.
+    - name: Db2-Dienst stoppen
+      ansible.builtin.command: "systemctl stop {{ db2_systemd_service }}"
+      when: db2_systemd_service | length > 0
+      changed_when: true
+
     # SQL1032N = Instanz läuft schon nicht (z. B. Rerun nach abgebrochenem db2iupgrade).
     - name: Instanz stoppen (alle Verbindungen trennen)
       ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"

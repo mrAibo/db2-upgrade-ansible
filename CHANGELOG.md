@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-23
+
+### Neu
+- `db2_systemd_service`: Db2 wird über seine systemd-Unit gestoppt und am Ende wieder darüber gestartet.
+
+### Behoben
+- Precheck auf deutschsprachigen Instanzen: Db2 antwortet auch mit `LC_ALL=C` deutsch. HADR-Rolle kommt jetzt per SQL, das DB-Verzeichnis wird sprachunabhängig gelesen.
+
+### Geändert
+- `db2_databases` ist optional; leer = alle lokalen DBs der Instanz.
+- Wrapper bevorzugt `inventory/hosts.local.ini` (in `.gitignore`).
+- Beispiel-Inventory stoppt Applikationen über `systemctl`.
+
 ## 2026-12-22
 
 ### Behoben

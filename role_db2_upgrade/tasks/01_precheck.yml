@@ -1,10 +1,4 @@
 ---
-- name: Pflichtvariablen prüfen
-  ansible.builtin.assert:
-    that:
-      - db2_databases | length > 0
-    fail_msg: "db2_databases muss gesetzt sein (lokale DBs der Instanz {{ db2_instance }})."
-
 # Sicherheitsnetz – 00_install hat die Binaries normalerweise schon installiert.
 - name: Prüfen, ob die Zielversion installiert ist
   ansible.builtin.stat:
@@ -47,6 +41,43 @@
   ansible.builtin.debug:
     msg: "Instanz {{ db2_instance }} ist {{ 'bereits auf' if db2_instance_upgraded else 'noch nicht auf' }} {{ db2_target_version }}"
 
+# db2iupgrade betrifft ALLE lokalen DBs der Instanz – eine vergessene DB hätte kein Backup und kein Upgrade.
+# Sprachunabhängig: je Eintrag ist das erste Feld der Alias; lokal = Eintragungsart "Indirect"/"Indirekt".
+- name: Lokale DBs der Instanz lesen
+  ansible.builtin.shell: |
+    set -o pipefail
+    . ~{{ db2_instance }}/sqllib/db2profile
+    db2 list db directory | awk '
+      BEGIN { RS=""; FS="\n" }
+      { alias=""; n=0; lokal=0
+        for (i=1; i<=NF; i++) if (match($i, /= */)) {
+          v=substr($i, RSTART+RLENGTH); if (++n==1) alias=v; if (v ~ /^Indire/) lokal=1 } }
+      lokal { print alias }'
+  args:
+    executable: /bin/bash
+  become: true
+  become_user: "{{ db2_instance }}"
+  register: _db2_local
+  changed_when: false
+
+- name: Lokale DBs müssen erkannt werden
+  ansible.builtin.assert:
+    that: _db2_local.stdout_lines | length > 0
+    fail_msg: "Keine lokale DB in 'db2 list db directory' der Instanz {{ db2_instance }} gefunden."
+
+- name: Alle lokalen DBs verwenden, wenn db2_databases leer ist
+  ansible.builtin.set_fact:
+    db2_databases: "{{ _db2_local.stdout_lines }}"
+  when: db2_databases | length == 0
+
+- name: Alle lokalen DBs müssen in db2_databases stehen
+  vars:
+    _db2_missing: "{{ _db2_local.stdout_lines | difference(db2_databases | map('upper') | list) }}"
+  ansible.builtin.assert:
+    that: _db2_missing | length == 0
+    success_msg: "Datenbanken: {{ db2_databases | join(', ') }}"
+    fail_msg: "Lokale DBs fehlen in db2_databases: {{ _db2_missing | join(', ') }}"
+
 - name: Checks vor dem Instanz-Upgrade
   when: not db2_instance_upgraded
   block:
@@ -67,7 +98,7 @@
 
     - name: Gültige Lizenz muss aktiv sein
       vars:
-        _db2_lic_types: "{{ _db2licm.stdout | regex_findall('License type:\\s+\"([^\"]+)\"') }}"
+        _db2_lic_types: "{{ _db2licm.stdout | regex_findall('(?:License type|Lizenztyp):\\s+\"([^\"]+)\"') }}"
       ansible.builtin.assert:
         that: _db2_lic_types | difference(['Trial', 'Community', 'Developer', 'License not registered']) | length > 0
         success_msg: "Lizenztypen: {{ _db2_lic_types | join(', ') }}"
@@ -82,40 +113,23 @@
       changed_when: "'SQL1026N' not in _db2_start.stdout"
       failed_when: _db2_start.rc != 0 and 'SQL1026N' not in _db2_start.stdout
 
-    # db2iupgrade betrifft ALLE lokalen DBs der Instanz – eine vergessene DB hätte kein Backup und kein Upgrade.
-    - name: Lokale DBs suchen, die in db2_databases fehlen
-      ansible.builtin.shell: |
-        set -o pipefail
-        . ~{{ db2_instance }}/sqllib/db2profile
-        db2 list db directory | awk -v l=" {{ db2_databases | join(' ') | upper }} " '
-          /Database alias/ {a=$NF}
-          /Database name/  {n=$NF}
-          /Directory entry type/ && $NF=="Indirect" && !index(l," " a " ") && !index(l," " n " ") {print a}'
-      args:
-        executable: /bin/bash
-      become: true
-      become_user: "{{ db2_instance }}"
-      register: _db2_unlisted
-      changed_when: false
-
-    - name: Alle lokalen DBs müssen in db2_databases stehen
-      ansible.builtin.assert:
-        that: _db2_unlisted.stdout | trim | length == 0
-        fail_msg: "Lokale DBs fehlen in db2_databases: {{ _db2_unlisted.stdout_lines | join(', ') }}"
-
-    - name: DB-Konfiguration lesen
-      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2 get db cfg for {{ item }}"
+    # Per SQL, weil "db2 get db cfg" je nach Instanz deutsche Texte liefert (auch mit LC_ALL=C).
+    - name: HADR-Rolle je DB lesen
+      ansible.builtin.shell: >
+        . ~{{ db2_instance }}/sqllib/db2profile &&
+        db2 connect to {{ item }} >/dev/null &&
+        db2 -x "select value from sysibmadm.dbcfg where name = 'hadr_db_role'"; rc=$?; db2 terminate >/dev/null; exit $rc
       become: true
       become_user: "{{ db2_instance }}"
       loop: "{{ db2_databases }}"
-      register: _db2_dbcfg
+      register: _db2_hadr
       changed_when: false
 
     - name: Keine HADR-Datenbanken
       ansible.builtin.assert:
-        that: item.stdout is search('HADR database role\s+=\s+STANDARD')
-        fail_msg: "{{ item.item }} ist in HADR – die Rolle deckt HADR nicht ab (eigene Prozedur nötig)."
-      loop: "{{ _db2_dbcfg.results }}"
+        that: item.stdout | trim == 'STANDARD'
+        fail_msg: "{{ item.item }}: HADR-Rolle ist '{{ item.stdout | trim }}' – die Rolle deckt HADR nicht ab (eigene Prozedur nötig)."
+      loop: "{{ _db2_hadr.results }}"
       loop_control:
         label: "{{ item.item }}"
 

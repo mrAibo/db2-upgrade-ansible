@@ -10,7 +10,14 @@ case "$(basename "$0")" in
   db2level) echo "Informational tokens are \"DB2 v$(ver).0.0\", \"s1\"" ;;
   db2start) up && { echo "SQL1026N  The database manager is already active."; exit 1; }
             touch $S/running; echo "SQL1063N  DB2START processing was successful." ;;
-  db2stop)  need_up; rm $S/running; echo "SQL1064N  DB2STOP processing was successful." ;;
+  systemctl)
+    case "$1" in
+      stop) rm -f $S/unit_active $S/running ;;
+      start) [[ -e $S/unit_active ]] && exit 0; up && exit 1; touch $S/unit_active $S/running ;;   # db2start im Dienst scheitert, wenn die Instanz schon läuft
+      is-active) [[ -e $S/unit_active ]] && echo active || { echo inactive; exit 3; } ;;
+    esac ;;
+  db2stop)  need_up; [[ -e $S/unit_active ]] && echo UNIT-RACE >> $S/calls
+            rm $S/running; echo "SQL1064N  DB2STOP processing was successful." ;;
   db2set|db2look|db2exmig) ;;
   db2licm)
     case "$1" in
@@ -28,13 +35,12 @@ case "$(basename "$0")" in
   db2)
     [[ $1 == -x ]] && shift
     case "$*" in
-      "list db directory")
-        for d in $(cat $S/dbs); do
-          printf ' Database alias   = %s\n Database name    = %s\n Directory entry type  = Indirect\n' "$d" "$d"; done
-        printf ' Database alias   = REMDB\n Database name    = REMDB\n Directory entry type  = Remote\n' ;;
-      "get db cfg"*) # deutsche Meldungen, wenn die Rolle LC_ALL=C nicht setzt
-        if [[ "$LC_ALL" == C ]]; then echo ' HADR database role                                      = STANDARD'
-        else echo ' HADR-Datenbankrolle                                     = STANDARD'; fi ;;
+      "list db directory") # deutsch, wie auf einer echten 11.5.9-Instanz trotz LC_ALL=C
+        printf '\n Systemdatenbankverzeichnis\n\n Anzahl Einträge im Verzeichnis = 3\n\n'
+        e() { printf 'Eintrag für Datenbank:\n\n Aliasname der Datenbank      = %s\n Datenbankname                = %s\n%s Kommentar                    =\n Verzeichniseintragungsart    = %s\n Hostname des Alternativservers =\n\n' "$1" "$1" "$3" "$2"; }
+        for d in $(cat $S/dbs); do e "$d" Indirekt $' Lokales Datenbankverzeichnis = /db2data\n'; done
+        e REMDB Fern "" ;;
+      *hadr_db_role*) echo "STANDARD" ;;
       "connect to"*) need_up; echo "$3" > $S/conn
         [[ $(ver) == 12.1 && ! -e $S/upgraded_$3 ]] && { echo "SQL5035N  The database must be upgraded"; exit 4; }; true ;;
       *sysibmts*) echo "SQL0204N  \"SYSIBMTS.TSINDEXES\" is an undefined name."; exit 4 ;;

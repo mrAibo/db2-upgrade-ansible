@@ -19,7 +19,7 @@ Befehle:
 
 Optionen:
   -l HOST       Pflicht, genau ein Host (keine Muster/Listen)
-  -i INVENTORY  Standard: \$DB2_UPGRADE_INVENTORY, sonst inventory/hosts.ini neben dem Skript
+  -i INVENTORY  Standard: \$DB2_UPGRADE_INVENTORY, sonst inventory/hosts.local.ini, sonst inventory/hosts.ini
   -y            keine Rückfrage vor Downtime-Schritten
   -p            db2prereqcheck vor db2_install (nur wenn 00_install wirklich installiert)
   -h            diese Hilfe
@@ -34,7 +34,10 @@ check_step() {  # check_step <schritt> <erlaubte...>
   die "Unbekannter Schritt '$step' (erlaubt: $*)" 2
 }
 
-host="" inventory="${DB2_UPGRADE_INVENTORY:-$SCRIPT_DIR/inventory/hosts.ini}" yes=0 prereq=0
+default_inventory="$SCRIPT_DIR/inventory/hosts.ini"
+# Echte Hosts und Pfade gehören nicht ins öffentliche Repo: *.local.ini steht in .gitignore und hat Vorrang.
+[[ -e "$SCRIPT_DIR/inventory/hosts.local.ini" ]] && default_inventory="$SCRIPT_DIR/inventory/hosts.local.ini"
+host="" inventory="${DB2_UPGRADE_INVENTORY:-$default_inventory}" yes=0 prereq=0
 while getopts ":l:i:yph" opt; do
   case "$opt" in
     l) host="$OPTARG" ;;

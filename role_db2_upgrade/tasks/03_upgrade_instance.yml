@@ -18,6 +18,13 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # Zuerst über systemd: endet die Instanz bei aktivem Dienst, führt systemd dessen ExecStop (db2stop force)
+    # zeitversetzt aus und könnte die hier neu gestartete Instanz treffen.
+    - name: Db2-Dienst stoppen
+      ansible.builtin.command: "systemctl stop {{ db2_systemd_service }}"
+      when: db2_systemd_service | length > 0
+      changed_when: true
+
     - name: Instanz stoppen
       ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
       become: true

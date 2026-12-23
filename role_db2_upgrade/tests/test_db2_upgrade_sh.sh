@@ -82,9 +82,12 @@ check "resume 06_cleanup -> rc 2" eval '[[ $rc -eq 2 ]] && ! called'
 STUB_RC=3 run "" -l db2prod01 precheck
 check "Stub rc 3 -> Wrapper rc 3" eval '[[ $rc -eq 3 ]] && grep -q FEHLGESCHLAGEN "$TMP/stdout"'
 
-rm -f "$STUB_OUT"
-(unset DB2_UPGRADE_INVENTORY; bash "$WRAPPER" -l db2prod01 precheck >"$TMP/stdout" 2>&1); rc=$?
-check "ohne -i -> inventory/hosts.ini der Rolle" eval '[[ $rc -eq 0 ]] && has "$(cd "$HERE/.." && pwd)/inventory/hosts.ini"'
+mkdir -p "$TMP/r/inventory"; cp "$WRAPPER" "$TMP/r/"; touch "$TMP/r/inventory/hosts.ini"
+default() { rm -f "$STUB_OUT"; (unset DB2_UPGRADE_INVENTORY; bash "$TMP/r/db2_upgrade.sh" -l db2prod01 precheck >"$TMP/stdout" 2>&1); rc=$?; }
+default
+check "ohne -i -> inventory/hosts.ini" eval '[[ $rc -eq 0 ]] && has "$TMP/r/inventory/hosts.ini"'
+touch "$TMP/r/inventory/hosts.local.ini"; default
+check "ohne -i -> hosts.local.ini hat Vorrang" eval '[[ $rc -eq 0 ]] && has "$TMP/r/inventory/hosts.local.ini"'
 
 echo "Fehlgeschlagen: $fails"
 [[ $fails -eq 0 ]]

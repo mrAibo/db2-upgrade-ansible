@@ -7,7 +7,7 @@ In-Place-Upgrade einer Db2-Instanz von 11.5 auf 12.1 (Single-Partition, ohne HAD
 | Datei | Was passiert | Downtime |
 |---|---|---|
 | `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, optional `db2prereqcheck -i` (`db2_prereqcheck: true` bzw. Wrapper `-p`), `db2_install`, aufräumen | nein |
-| `01_precheck` (immer) | Variablen, 12.1-Binaries vorhanden, Version via `db2level`; solange die Instanz noch auf 11.5 ist: Lizenz in die neue Kopie einspielen und prüfen (bricht ab bei nur Trial/Community/Developer), Instanz starten falls gestoppt, alle lokalen DBs in `db2_databases`, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade -instOnly` und je DB | nein |
+| `01_precheck` (immer) | 12.1-Binaries vorhanden, Version via `db2level`, lokale DBs ermitteln (bzw. `db2_databases` auf Vollständigkeit prüfen); solange die Instanz noch auf 11.5 ist: Lizenz in die neue Kopie einspielen und prüfen (bricht ab bei nur Trial/Community/Developer), Instanz starten falls gestoppt, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade -instOnly` und je DB | nein |
 | `02_prepare` | `db2look`/cfg/`db2set`/`db2licm -l`/Node- und DCS-Directory/Crontab sichern, Apps stoppen, noch verbundene Applikationen anzeigen (`applications_before_stop.txt`), DBs deaktivieren, `db2stop force` (SQL1032N toleriert), `db2start admin mode restricted access` (keine App-Reconnects), Offline-Backup je DB | **ja, ab hier** |
 | `03_upgrade_instance` | Backup je DB oder Snapshot-Hook vorhanden, `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
 | `04_upgrade_databases` | `db2start`, `UPGRADE DATABASE … REBINDALL` nur für DBs mit SQL5035N | ja |
@@ -53,7 +53,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 
 - [`inventory/hosts.ini`](inventory/hosts.ini) – das Standard-Inventory der Rolle (Wrapper und `ansible.cfg` nutzen es ohne `-i`):
   gemeinsame Werte (Update-Dateisystem, Archiv, Lizenz, Arbeitsverzeichnis, Instanz) in `[db2_servers:vars]`,
-  hostspezifische Werte (DBs, Stop/Start der Applikationen) in der Host-Zeile (Test `cmtest01`, Produktion `cmprod01`).
+  hostspezifische Werte (Stop/Start der Applikationen, optional DBs) in der Host-Zeile (Test `cmtest01`, Produktion `cmprod01`).
   Listen müssen in der Host-Zeile stehen: in `[…:vars]` liest INI jeden Wert als String.
 
 ### Platzhalter, die gesetzt werden müssen
@@ -62,10 +62,11 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 |---|---|---|
 | `db2_media_mount` | `/mnt/db2media` | Mountpoint des Dateisystems mit dem Update |
 | `db2_media_archive` | `<mount>/v12.1_linuxx64_server_dec.tar.gz` | **Exakter** Pfad und Dateiname des 12.1-Archivs (Patch) |
-| `db2_databases` | `[]` | Alle lokalen DBs der Instanz, z. B. `[ICMNLSDB, RMDB]` (`db2 list db directory`) |
+| `db2_databases` | `[]` | Optional: leer = alle lokalen DBs der Instanz werden automatisch ermittelt |
 | `db2_work_dir` | `/db2backup/upgrade_12_1` | Lokales FS mit Platz für alle Offline-Backups + ca. 6 GB zum Entpacken |
 | `db2_license_file` | `""` | **Pflicht**: Pfad zur 12.1-Lizenzdatei – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial |
 | `db2_app_stop_cmds` / `db2_app_start_cmds` | `[]` | Stop/Start von CM Library Server, Resource Manager, WebSphere |
+| `db2_systemd_service` | `""` | systemd-Unit, die die Instanz startet; die Rolle stoppt Db2 darüber und startet es am Ende wieder so. Pflicht, wenn es eine solche Unit gibt |
 | `db2_instance` / `db2_fenced_user` | `db2inst1` / `db2fenc1` | Nur ändern, wenn abweichend |
 | `db2_iupgrade_extra_args` | `""` | `-j "TEXT_SEARCH"`, falls Db2 Text Search genutzt wird (01 meldet es) |
 | `db2_snapshot_cmd` | `""` | Optional: Storage-Snapshot als Rollback-Punkt |
@@ -76,7 +77,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 1. Update-Dateisystem auf dem Host mounten: `mountpoint <db2_media_mount>` muss „is a mountpoint“ melden.
 2. Archiv als root lesbar: `sudo test -r <db2_media_archive> && echo ok` (bei NFS `root_squash` beachten).
 3. IBM-Freigabe: Content Manager 8.7 (euer Fix Pack) mit Db2 12.1.
-4. In `inventory/hosts.ini` alle `ANPASSEN`-Zeilen prüfen.
+4. `inventory/hosts.ini` nach `inventory/hosts.local.ini` kopieren (nicht im Git, vom Wrapper bevorzugt) und alle `ANPASSEN`-Zeilen prüfen.
 5. Lizenzdatei für 12.1 bereitlegen und `db2_license_file` setzen.
 6. Trockenlauf: `./db2_upgrade.sh -l <host> precheck` – installiert die Binaries, spielt die Lizenz in die neue Kopie ein, prüft Platz, HADR, Text Search, `db2ckupgrade`.
 7. Wartungsfenster abstimmen, Applikationsbetreuer informieren, dann `./db2_upgrade.sh -l <host> upgrade`.
@@ -97,7 +98,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 ```
 
 - `-l` ist Pflicht und muss genau ein Host sein; Muster, Gruppennamen und `all` werden abgelehnt (per `--list-hosts` geprüft).
-- `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory/hosts.ini` neben dem Skript.
+- `-i`: Standard `$DB2_UPGRADE_INVENTORY`, sonst `inventory/hosts.local.ini`, sonst `inventory/hosts.ini` neben dem Skript.
 - `-p` setzt `db2_prereqcheck: true`; `cleanup` ist nur über `cleanup` oder `steps 06_cleanup` erreichbar, nie über `upgrade`/`resume`.
 - Vor `upgrade`/`resume`/`steps`/`cleanup` muss der Hostname eingetippt werden; `-y` überspringt das.
 - Logs: `${DB2_UPGRADE_LOG_DIR:-<Skriptverzeichnis>/logs}/db2_upgrade_<host>_<befehl>_<Zeitstempel>.log`.

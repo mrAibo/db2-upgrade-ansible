@@ -3,11 +3,7 @@
   ansible.builtin.include_tasks: 00_install.yml
 
 - name: Precheck
-  ansible.builtin.include_tasks:
-    file: 01_precheck.yml
-    apply:
-      environment:
-        LC_ALL: C   # 01 wertet Db2-Meldungstexte aus, die sonst z. B. deutsch sein können
+  ansible.builtin.include_tasks: 01_precheck.yml
 
 - name: Upgrade-Schritte
   ansible.builtin.include_tasks: "{{ step }}.yml"

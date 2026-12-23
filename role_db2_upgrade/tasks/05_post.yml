@@ -30,6 +30,29 @@
   changed_when: true
   failed_when: _db2_reorgchk.rc not in [0, 2]
 
+# 04 hat die Instanz an systemd vorbei gestartet; für den Dienst einmal sauber stoppen und über systemd starten.
+- name: Db2 an systemd übergeben
+  when: db2_systemd_service | length > 0
+  block:
+    - name: Status des Db2-Dienstes lesen
+      ansible.builtin.command: "systemctl is-active {{ db2_systemd_service }}"
+      register: _db2_service
+      changed_when: false
+      failed_when: false
+
+    - name: Instanz stoppen
+      ansible.builtin.shell: ". ~{{ db2_instance }}/sqllib/db2profile && db2stop force"
+      become: true
+      become_user: "{{ db2_instance }}"
+      when: _db2_service.stdout != 'active'
+      register: _db2_stop
+      changed_when: true
+      failed_when: _db2_stop.rc != 0 and 'SQL1032N' not in _db2_stop.stdout
+
+    - name: Db2-Dienst starten
+      ansible.builtin.command: "systemctl start {{ db2_systemd_service }}"
+      changed_when: _db2_service.stdout != 'active'
+
 - name: Applikationen starten
   ansible.builtin.shell: "{{ item }}"
   loop: "{{ db2_app_start_cmds }}"

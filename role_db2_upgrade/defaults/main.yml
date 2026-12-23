@@ -13,7 +13,7 @@ db2_fenced_user: db2fenc1
 db2_new_path: /opt/ibm/db2/V12.1     # fehlt 12.1 hier, installiert 00_install aus dem Archiv
 db2_old_path: /opt/ibm/db2/V11.5     # alte Kopie, wird von 06_cleanup entfernt
 db2_target_version: "12.1"
-db2_databases: []                    # ANPASSEN (Pflicht), z. B. [ICMNLSDB, RMDB]
+db2_databases: []                    # leer = alle lokalen DBs der Instanz; sonst müssen alle aufgeführt sein
 
 db2_media_mount: /mnt/db2media       # ANPASSEN: Mountpoint des Update-Dateisystems, muss bereits gemountet sein
 db2_media_archive: "{{ db2_media_mount }}/v12.1_linuxx64_server_dec.tar.gz"   # ANPASSEN: exakter Archivname
@@ -27,6 +27,7 @@ db2_backup_opts: compress
 db2_iupgrade_extra_args: ""          # z. B. -j "TEXT_SEARCH"
 db2_license_file: ""                 # ANPASSEN (Pflicht): 12.1-Lizenzdatei (.lic), z. B. db2std_vpc.lic
 
+db2_systemd_service: ""              # Unit, die die Instanz startet (z. B. cm-db2); leer = Db2 läuft ohne systemd
 db2_app_stop_cmds: []                # als root, vor dem Backup (CM, RM, WebSphere ...)
 db2_app_start_cmds: []               # als root, ganz am Ende
 db2_snapshot_cmd: ""                 # als root bei gestoppter Instanz, z. B. NetApp-Snapshot
