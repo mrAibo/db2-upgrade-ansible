@@ -6,7 +6,7 @@ In-Place-Upgrade einer Db2-Instanz von 11.5 auf 12.1 (Single-Partition, ohne HAD
 
 | Datei | Was passiert | Downtime |
 |---|---|---|
-| `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, optional `db2prereqcheck -i` (`db2_prereqcheck: true` bzw. Wrapper `-p`), `db2_install`, aufräumen | nein |
+| `00_install` (immer) | Nur wenn `db2_new_path/instance/db2iupgrade` fehlt: Mount + Archiv prüfen, Platz prüfen, entpacken, optional `db2prereqcheck -i` (`db2_prereqcheck: true` bzw. Wrapper `-p`), `db2_install`, optional `installFixPack` (`db2_fixpack_archive`), aufräumen | nein |
 | `01_precheck` (immer) | 12.1-Binaries vorhanden, Version via `db2level`, lokale DBs ermitteln (bzw. `db2_databases` auf Vollständigkeit prüfen); solange die Instanz noch auf 11.5 ist: Lizenz in die neue Kopie einspielen und prüfen (bricht ab bei nur Trial/Community/Developer), Instanz starten falls gestoppt, HADR-Rolle = STANDARD, Text Search erkennen, keine Pending-Zustände (reorg/load/set integrity, Tablespaces, Indoubt-Transaktionen), Platz für Backups (wenn `02_prepare` läuft), `db2ckupgrade -instOnly` und je DB | nein |
 | `02_prepare` | `db2look`/cfg/`db2set`/`db2licm -l`/Node- und DCS-Directory/Crontab sichern, Apps stoppen, noch verbundene Applikationen anzeigen (`applications_before_stop.txt`), DBs deaktivieren, `db2stop force` (SQL1032N toleriert), `db2start admin mode restricted access` (keine App-Reconnects), Offline-Backup je DB | **ja, ab hier** |
 | `03_upgrade_instance` | Backup je DB oder Snapshot-Hook vorhanden, `db2stop force`, Snapshot-Hook, `db2iupgrade -u <fenced> <inst>` (Ausgabe in `db2_work_dir/db2iupgrade.out`) | ja |
@@ -27,6 +27,8 @@ keine Verbindungen annehmen. Dann als Instanz-Owner `<db2_new_path>/bin/db2ckupg
 
 - Das Update-Dateisystem ist unter `db2_media_mount` bereits gemountet (fstab/autofs/manuell – die Rolle mountet nichts).
 - `db2_media_archive` (`.tar.gz`, Server-Image oder Universal Fix Pack bzw. Special Build) ist für root lesbar – Achtung bei NFS mit `root_squash`.
+- Zwei Archive (GA-Basis-Image + Universal Fix Pack): Basis in `db2_media_archive`, Fix Pack in `db2_fixpack_archive`;
+  der Platzbedarf zum Entpacken verdoppelt sich. Danach prüft `db2ls`, dass die Kopie nicht mehr auf GA steht.
   Entfällt, wenn Db2 12.1 schon unter `db2_new_path` installiert ist.
 - Genug Platz in `db2_work_dir` für Entpacken und Offline-Backups sowie für `db2_new_path` (wird in 00/01 geprüft).
 - SSH-User ohne root: Paket `acl` auf dem Host (Ansible wechselt per `become` zum Instanz-Owner).
@@ -62,6 +64,7 @@ Fertige Vorlagen mit allen Stellen, die angepasst werden müssen (markiert mit `
 |---|---|---|
 | `db2_media_mount` | `/mnt/db2media` | Mountpoint des Dateisystems mit dem Update |
 | `db2_media_archive` | `<mount>/v12.1_linuxx64_server_dec.tar.gz` | **Exakter** Pfad und Dateiname des 12.1-Archivs (Patch) |
+| `db2_fixpack_archive` | `""` | Optional: Universal Fix Pack, wenn `db2_media_archive` das Basis-Image ist |
 | `db2_databases` | `[]` | Optional: leer = alle lokalen DBs der Instanz werden automatisch ermittelt |
 | `db2_work_dir` | `/db2backup/upgrade_12_1` | Lokales FS mit Platz für alle Offline-Backups + ca. 6 GB zum Entpacken |
 | `db2_license_file` | `""` | **Pflicht**: Pfad zur 12.1-Lizenzdatei – ohne sie läuft 12.1 als Community Edition (4 Kerne) bzw. Trial |

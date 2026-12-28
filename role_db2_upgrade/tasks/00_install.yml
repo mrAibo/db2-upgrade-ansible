@@ -17,6 +17,7 @@
       Vorherige Installation vermutlich abgebrochen: {{ db2_new_path }} und {{ db2_media_extract_dir }} existieren beide.
       {{ db2_work_dir }}/db2_install.log prüfen. Fehlerhaft: beide Verzeichnisse entfernen und neu starten.
       In Ordnung: nur {{ db2_media_extract_dir }} entfernen.
+      Die Kopie mit {{ db2_new_path }}/install/db2_deinstall -a entfernen, nicht nur das Verzeichnis löschen.
 
 - name: Installation überspringen
   ansible.builtin.debug:
@@ -40,19 +41,23 @@
 
     - name: Archiv prüfen
       ansible.builtin.stat:
-        path: "{{ db2_media_archive }}"
+        path: "{{ item }}"
       register: _db2_media_stat
+      loop: "{{ [db2_media_archive, db2_fixpack_archive] | select | list }}"
 
     - name: Archiv muss vorhanden und lesbar sein
       ansible.builtin.assert:
         that:
-          - _db2_media_stat.stat.exists
-          - _db2_media_stat.stat.isreg
-          - _db2_media_stat.stat.readable
+          - item.stat.exists
+          - item.stat.isreg
+          - item.stat.readable
         fail_msg: >-
-          {{ db2_media_archive }}
-          {{ 'fehlt oder ist keine Datei (db2_media_archive prüfen)' if not (_db2_media_stat.stat.isreg | default(false))
+          {{ item.item }}
+          {{ 'fehlt oder ist keine Datei (db2_media_archive / db2_fixpack_archive prüfen)' if not (item.stat.isreg | default(false))
              else 'ist für root nicht lesbar – bei NFS vermutlich root_squash (Export prüfen oder Archiv lokal kopieren)' }}.
+      loop: "{{ _db2_media_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     - name: Arbeitsverzeichnis anlegen
       ansible.builtin.file:
@@ -79,12 +84,14 @@
       changed_when: false
 
     - name: Genug Platz für Entpacken und Installation
+      vars:
+        _db2_need_extract: "{{ db2_min_free_mb_extract | int * (2 if db2_fixpack_archive else 1) }}"
       ansible.builtin.assert:
         that:
-          - _db2_free_extract.stdout | int >= db2_min_free_mb_extract | int
+          - _db2_free_extract.stdout | int >= _db2_need_extract | int
           - _db2_free_install.stdout | int >= db2_min_free_mb_install | int
         fail_msg: >-
-          Zu wenig Platz: {{ db2_work_dir }} hat {{ _db2_free_extract.stdout }} MB frei (nötig {{ db2_min_free_mb_extract }} MB),
+          Zu wenig Platz: {{ db2_work_dir }} hat {{ _db2_free_extract.stdout }} MB frei (nötig {{ _db2_need_extract }} MB),
           Ziel von {{ db2_new_path }} hat {{ _db2_free_install.stdout }} MB frei (nötig {{ db2_min_free_mb_install }} MB).
 
     - name: Entpackverzeichnis anlegen
@@ -135,6 +142,41 @@
         -p SERVER -f NOTSAMP -y -n -l {{ db2_work_dir }}/db2_install.log
       changed_when: true
 
+    # Universal Fix Pack: auf Linux nur Update einer vorhandenen Kopie, daher nach db2_install.
+    - name: Fix Pack in die neue Kopie einspielen
+      when: db2_fixpack_archive | length > 0
+      block:
+        - name: Verzeichnis für das Fix Pack anlegen
+          ansible.builtin.file:
+            path: "{{ db2_media_extract_dir }}/fixpack"
+            state: directory
+            mode: "0755"
+
+        - name: Fix Pack entpacken
+          ansible.builtin.unarchive:
+            src: "{{ db2_fixpack_archive }}"
+            dest: "{{ db2_media_extract_dir }}/fixpack"
+            remote_src: true
+
+        - name: installFixPack suchen
+          ansible.builtin.find:
+            paths: "{{ db2_media_extract_dir }}/fixpack"
+            patterns: installFixPack
+            recurse: true
+            depth: 2
+          register: _db2_fp_image
+
+        - name: Fix-Pack-Archiv muss genau ein installFixPack enthalten
+          ansible.builtin.assert:
+            that: _db2_fp_image.matched == 1
+            fail_msg: "{{ _db2_fp_image.matched }}x installFixPack in {{ db2_fixpack_archive }} gefunden, erwartet 1."
+
+        - name: installFixPack
+          ansible.builtin.command: >
+            {{ _db2_fp_image.files[0].path }} -b {{ db2_new_path }}
+            -f NOTSAMP -y -l {{ db2_work_dir }}/db2_installFixPack.log
+          changed_when: true
+
     - name: Installation prüfen
       ansible.builtin.stat:
         path: "{{ db2_new_path }}/instance/db2iupgrade"
@@ -149,3 +191,22 @@
       ansible.builtin.file:
         path: "{{ db2_media_extract_dir }}"
         state: absent
+
+# Greift auch, wenn die Basisversion schon vorher (von Hand) installiert war: dann macht der Block oben nichts.
+- name: Fix-Pack-Stand der neuen Kopie prüfen
+  when: db2_fixpack_archive | length > 0
+  block:
+    - name: Installierte Db2-Kopien lesen
+      ansible.builtin.command: "{{ db2_new_path }}/install/db2ls -c"
+      register: _db2ls
+      changed_when: false
+
+    - name: Fix Pack muss eingespielt sein
+      vars:
+        _db2_vrmf: "{{ _db2ls.stdout_lines | select('match', db2_new_path ~ ':') | map('split', ':') | map(attribute=1) | list }}"
+      ansible.builtin.assert:
+        that: _db2_vrmf | length == 1 and _db2_vrmf[0] != db2_target_version ~ '.0.0'
+        success_msg: "{{ db2_new_path }}: Db2 {{ _db2_vrmf | join }}"
+        fail_msg: >-
+          {{ db2_new_path }} steht laut db2ls auf '{{ _db2_vrmf | join(', ') }}', das Fix Pack fehlt.
+          Als root aus dem entpackten Fix Pack: ./installFixPack -b {{ db2_new_path }} -f NOTSAMP -y

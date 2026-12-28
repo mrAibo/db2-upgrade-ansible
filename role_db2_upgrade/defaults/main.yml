@@ -20,6 +20,7 @@ db2_databases: []                    # leer = alle lokalen DBs der Instanz; sons
 
 db2_media_mount: /mnt/db2media       # ANPASSEN: Mountpoint des Update-Dateisystems, muss bereits gemountet sein
 db2_media_archive: "{{ db2_media_mount }}/v12.1_linuxx64_server_dec.tar.gz"   # ANPASSEN: exakter Archivname
+db2_fixpack_archive: ""              # optional: Universal Fix Pack, wird nach db2_media_archive (dann Basis-Image) eingespielt
 db2_media_extract_dir: "{{ db2_work_dir }}/image"   # lokal entpackt, nach erfolgreicher Installation gelöscht
 db2_min_free_mb_extract: 6000        # frei in db2_work_dir (Archiv entpackt ca. 3-4 GB)
 db2_min_free_mb_install: 3000        # frei auf dem Dateisystem von db2_new_path
