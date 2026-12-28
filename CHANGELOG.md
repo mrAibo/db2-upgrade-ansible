@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-28
+
+### Neu
+- `db2_fixpack_archive`: Basis-Image installieren und danach das Universal Fix Pack per `installFixPack` einspielen.
+- `00_install` bricht ab, wenn trotz gesetztem Fix Pack die Kopie noch auf GA steht.
+
 ## 2026-12-23
 
 ### Neu

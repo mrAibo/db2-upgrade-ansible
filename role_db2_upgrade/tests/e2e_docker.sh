@@ -21,10 +21,14 @@ mkdir -p /tmp/i/universal && cp "$F" /tmp/i/universal/fake
 cat > /tmp/i/universal/db2_install <<'E'
 #!/bin/bash
 p=$2; mkdir -p $p/{instance,bin,adm}
+mkdir -p $p/install; printf '#!/bin/bash\necho "#PATH:VRMF:FIXPACK"\necho "%s:$(cat %s/level):0"\n' $p $p > $p/install/db2ls; echo 12.1.0.0 > $p/level; chmod 755 $p/install/db2ls
 for f in instance/db2iupgrade bin/db2ckupgrade adm/db2licm; do cp "$(dirname "$0")/fake" "$p/$f"; done
 E
 chmod 755 /tmp/i/universal/*
 tar -C /tmp/i -czf /mnt/db2media/img.tar.gz universal
+mkdir -p /tmp/fp/universal
+printf '#!/bin/bash\necho "installFixPack $*" >> /fake/calls; echo 12.1.6.0 > $2/level\n' > /tmp/fp/universal/installFixPack
+chmod 755 /tmp/fp/universal/installFixPack; tar -C /tmp/fp -czf /mnt/db2media/fp.tar.gz universal
 echo good > /mnt/db2media/ok.lic; echo trial > /mnt/db2media/bad.lic
 
 cat > /tmp/inv.ini <<'E'
@@ -80,6 +84,11 @@ fi
 if [[ $part == all || $part == 3 ]]; then
 reset; mkdir -p /opt/ibm/db2/V12.1/instance /work/image; touch /opt/ibm/db2/V12.1/instance/db2iupgrade
 run -l h1 precheck;             check "abgebrochene Installation erkannt" '[[ $rc -ne 0 ]] && grep -q "vermutlich abgebrochen" /tmp/out'
+
+reset; run -l h1 precheck -- -e db2_fixpack_archive=/mnt/db2media/fp.tar.gz
+check "Basis + Fix Pack installiert" '[[ $rc -eq 0 ]] && called "installFixPack -b /opt/ibm/db2/V12.1" && [[ ! -e /work/image ]]'
+echo 12.1.0.0 > /opt/ibm/db2/V12.1/level
+run -l h1 precheck -- -e db2_fixpack_archive=/mnt/db2media/fp.tar.gz; check "nur Basis vorhanden: Abbruch" '[[ $rc -ne 0 ]] && grep -q "Fix Pack fehlt" /tmp/out'
 
 cd $R && env -u ANSIBLE_ROLES_PATH ansible-playbook --syntax-check db2_upgrade.yml >/tmp/out 2>&1; rc=$?
 check "ansible-playbook ohne Wrapper findet Rolle und Inventory" '[[ $rc -eq 0 ]]'
